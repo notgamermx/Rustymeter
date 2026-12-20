@@ -18,22 +18,44 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            $v = "0.1.1"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
       - name: Test
         run: cargo test --workspace
 
-      - name: Package portable app
+      - name: Ensure Inno Setup
         shell: pwsh
-        run: ./package.ps1
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
 
-      - name: Upload artifact
+      - name: Package portable app and Windows installer
+        shell: pwsh
+        run: ./package.ps1 -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Rustymeter-win-x64
-          path: dist/Rustymeter-0.1.0-win-x64.zip
+          path: |
+            dist/Rustymeter-${{ steps.ver.outputs.version }}-setup.exe
+            dist/Rustymeter-${{ steps.ver.outputs.version }}-win-x64.zip
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Rustymeter-0.1.0-win-x64.zip
+          files: |
+            dist/Rustymeter-${{ steps.ver.outputs.version }}-setup.exe
+            dist/Rustymeter-${{ steps.ver.outputs.version }}-win-x64.zip
           generate_release_notes: true

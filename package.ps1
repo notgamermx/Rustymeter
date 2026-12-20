@@ -1,4 +1,7 @@
-# Builds a portable Rustymeter app folder + zip in .\dist
+# Builds a portable Rustymeter app folder + zip (and setup.exe if Inno Setup is installed) in .\dist
+param(
+    [string]$Version = "0.1.1"
+)
 $ErrorActionPreference = 'Stop'
 cargo build --workspace --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
@@ -13,8 +16,15 @@ New-Item -ItemType Directory -Force -Path "$out\Defaults" | Out-Null
 Copy-Item Build\Skins "$out\Defaults\Skins" -Recurse
 Copy-Item README.md $out
 
-$zip = Join-Path $PSScriptRoot 'dist\Rustymeter-0.1.0-win-x64.zip'
+$zip = Join-Path $PSScriptRoot "dist\Rustymeter-$Version-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $out -DestinationPath $zip
 Write-Host "App folder: $out"
 Write-Host "Zip:        $zip"
+
+$iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if (Test-Path $iscc) {
+    & $iscc "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot 'installer\Rustymeter.iss')
+    if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+    Write-Host "Installer:  $(Join-Path $PSScriptRoot "dist\Rustymeter-$Version-setup.exe")"
+}
