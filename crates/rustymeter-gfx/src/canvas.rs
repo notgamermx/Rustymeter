@@ -371,8 +371,88 @@ impl Canvas {
         }
     }
 
+    /// Writes the surface composited over `bg` as a 24-bit BMP (for headless previews).
+    pub fn save_bmp(&self, path: &std::path::Path, bg: (u8, u8, u8)) -> std::io::Result<()> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let row = (w * 3 + 3) & !3;
+        let mut out = Vec::with_capacity(54 + row * h);
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&((54 + row * h) as u32).to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&(w as i32).to_le_bytes());
+        out.extend_from_slice(&(h as i32).to_le_bytes()); // bottom-up
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&24u16.to_le_bytes());
+        out.extend_from_slice(&[0; 24]);
+        for y in (0..h).rev() {
+            let mut n = 0;
+            for x in 0..w {
+                let p = unsafe { std::slice::from_raw_parts(self.bits.add((y * w + x) * 4), 4) };
+                let inv = 255 - p[3] as u32;
+                let c = |s: u8, b: u8| (s as u32 + b as u32 * inv / 255).min(255) as u8;
+                out.extend_from_slice(&[c(p[0], bg.2), c(p[1], bg.1), c(p[2], bg.0)]);
+                n += 3;
+            }
+            out.resize(out.len() + (row - n), 0);
+        }
+        std::fs::write(path, out)
+    }
+
+    fn draw_text_spaced(&mut self, text: &str, format: &TextFormat, rect: RectF, color: ColorF) {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::DirectWrite::{IDWriteTextLayout1, DWRITE_TEXT_RANGE};
+        unsafe {
+            let Ok(tf) = self.create_dwrite_format(format) else { return; };
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let Ok(layout) = self.dwrite_factory.CreateTextLayout(
+                &wide, &tf, rect.width().max(1.0), rect.height().max(1.0),
+            ) else { return; };
+            if let Ok(l1) = layout.cast::<IDWriteTextLayout1>() {
+                let half = format.letter_spacing / 2.0;
+                let _ = l1.SetCharacterSpacing(
+                    half,
+                    half,
+                    0.0,
+                    DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 },
+                );
+            }
+            let options = if format.clip_string > 0 {
+                D2D1_DRAW_TEXT_OPTIONS_CLIP
+            } else {
+                D2D1_DRAW_TEXT_OPTIONS_NONE
+            };
+            let mut passes: Vec<(f32, f32, ColorF)> = Vec::new();
+            match format.effect {
+                StringEffect::Shadow => passes.push((1.0, 1.0, format.effect_color)),
+                StringEffect::Border => {
+                    for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                        passes.push((ox, oy, format.effect_color));
+                    }
+                }
+                StringEffect::None => {}
+            }
+            passes.push((0.0, 0.0, color));
+            for (ox, oy, c) in passes {
+                if let Ok(brush) = self.rt.CreateSolidColorBrush(&c.to_d2d(), None) {
+                    self.rt.DrawTextLayout(
+                        D2D_POINT_2F { x: rect.left + ox, y: rect.top + oy },
+                        &layout,
+                        &brush,
+                        options,
+                    );
+                }
+            }
+        }
+    }
+
     pub fn draw_text(&mut self, text: &str, format: &TextFormat, rect: RectF, color: ColorF) {
         if text.is_empty() || color.a <= 0.0 {
+            return;
+        }
+        if format.letter_spacing.abs() > f32::EPSILON {
+            self.draw_text_spaced(text, format, rect, color);
             return;
         }
         unsafe {

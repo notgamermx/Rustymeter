@@ -92,6 +92,9 @@ impl Meter for StringMeter {
             resolver,
         ));
         self.format.anti_alias = self.base.anti_alias;
+        // Rustymeter extension: extra spacing between letters, in DIPs.
+        self.format.letter_spacing =
+            parser.read_float(s, "LetterSpacing", 0.0, true, resolver) as f32;
     }
 
     fn update(&mut self, measures: &[Box<dyn Measure>]) {

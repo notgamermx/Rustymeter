@@ -122,6 +122,21 @@ pub fn validate_skins_dir(dir: impl AsRef<Path>) -> Result<Vec<(PathBuf, usize, 
     Ok(results)
 }
 
+/// Renders one skin headlessly to a BMP (dark backdrop) for previews and debugging.
+pub fn render_skin_preview(
+    skins_root: impl AsRef<Path>,
+    ini: impl AsRef<Path>,
+    out: impl AsRef<Path>,
+) -> Result<(), String> {
+    let root = skins_root.as_ref();
+    let builtins = BuiltinVars { skins_path: root.to_path_buf(), ..Default::default() };
+    let skin = Skin::load_from_file(ini.as_ref(), root, &builtins).map_err(|e| e.to_string())?;
+    let (w, h) = skin.bounds();
+    let mut canvas = Canvas::new(w, h)?;
+    skin.render_to_canvas(&mut canvas)?;
+    canvas.save_bmp(out.as_ref(), (38, 52, 82)).map_err(|e| e.to_string())
+}
+
 pub fn run_main() -> i32 {
     let mutex_name = to_wide("Rustymeter_SingleInstance_Mutex");
     let _mutex = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) };
@@ -199,21 +214,18 @@ pub fn run_main() -> i32 {
 }
 
 fn bootstrap_default_skins(skins_dir: &Path) {
-    let is_empty = std::fs::read_dir(skins_dir)
-        .map(|mut rd| rd.next().is_none())
-        .unwrap_or(true);
-    if !is_empty {
-        return;
-    }
     let candidates = [
         exe_dir().join("Defaults").join("Skins"),
         exe_dir().join("Skins"),
         PathBuf::from("Build\\Skins"),
     ];
-    for src in &candidates {
-        if src.exists() {
-            copy_dir_all(src, skins_dir);
-            return;
+    let Some(src) = candidates.iter().find(|p| p.exists()) else { return; };
+    // Copy every bundled skin folder the user doesn't have yet (never overwrite).
+    let Ok(rd) = std::fs::read_dir(src) else { return; };
+    for entry in rd.flatten() {
+        let target = skins_dir.join(entry.file_name());
+        if entry.path().is_dir() && !target.exists() {
+            copy_dir_all(&entry.path(), &target);
         }
     }
 }
@@ -232,29 +244,78 @@ fn copy_dir_all(src: &Path, dst: &Path) {
     }
 }
 
+/// Parses a window position: `100`, `24R` (margin from the right/bottom edge) or `50%`.
+fn resolve_window_pos(spec: &str, start: i32, len: i32, size: i32) -> i32 {
+    let t = spec.trim();
+    if let Some(n) = t.strip_suffix(['R', 'r', 'B', 'b']) {
+        let m = n.trim().parse::<i32>().unwrap_or(0);
+        return start + len - size - m;
+    }
+    if let Some(n) = t.strip_suffix('%') {
+        let pct = n.trim().parse::<f32>().unwrap_or(0.0) / 100.0;
+        return start + ((len - size) as f32 * pct) as i32;
+    }
+    start + t.parse::<i32>().unwrap_or(0)
+}
+
+/// Default layout written to `Rustymeter.ini` the first time the app runs.
+const DEFAULT_ACTIVE: [(&str, &str, &str); 2] = [
+    ("Horizon\\Clock", "50%", "40"),
+    ("Horizon\\Stats", "24R", "40"),
+];
+
 fn load_initial_skins() {
     let Some(app_mutex) = GLOBAL_APP.get() else { return; };
     let mut app = app_mutex.lock();
-    let defaults = [
-        ("illustro\\Clock", "Clock.ini", 100, 100),
-        ("illustro\\System", "System.ini", 100, 190),
-    ];
-    for (cfg, file, x, y) in defaults {
-        if let Some(ini_path) = app.registry.find_ini(cfg, file) {
-            if let Ok(mut skin) = Skin::load_from_file(&ini_path, &app.skins_dir, &app.builtins) {
-                skin.window_x = x;
-                skin.window_y = y;
-                if let Ok(canvas) = Canvas::new(skin.bounds().0, skin.bounds().1) {
-                    let hwnd = create_skin_window(&skin);
-                    app.skins.push(LiveSkin {
-                        skin,
-                        canvas,
-                        hwnd,
-                        config: cfg.into(),
-                        ini_file: file.into(),
-                    });
-                }
+
+    let has_active = app.registry.entries.iter().any(|e| {
+        read_value(&app.ini_path, &e.config, "Active", "0") != "0"
+    });
+    if !has_active {
+        for (cfg, x, y) in DEFAULT_ACTIVE {
+            if app.registry.entries.iter().any(|e| e.config == cfg) {
+                let _ = write_key_value(&app.ini_path, cfg, "Active", "1");
+                let _ = write_key_value(&app.ini_path, cfg, "WindowX", x);
+                let _ = write_key_value(&app.ini_path, cfg, "WindowY", y);
             }
+        }
+    }
+
+    let work = rustymeter_common::win_util::enumerate_monitors()
+        .into_iter()
+        .find(|m| m.is_primary)
+        .map(|m| m.work)
+        .unwrap_or_default();
+
+    let entries = app.registry.entries.clone();
+    for e in entries {
+        let active: usize = read_value(&app.ini_path, &e.config, "Active", "0")
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        if active == 0 || active > e.ini_files.len() {
+            continue;
+        }
+        let file = e.ini_files[active - 1].clone();
+        let ini_path = e.folder_path.join(&file);
+        let Ok(mut skin) = Skin::load_from_file(&ini_path, &app.skins_dir, &app.builtins) else {
+            Logger::global().error("Rustymeter", format!("Failed to load {}", ini_path.display()));
+            continue;
+        };
+        let (w, h) = skin.bounds();
+        let sx = read_value(&app.ini_path, &e.config, "WindowX", "0");
+        let sy = read_value(&app.ini_path, &e.config, "WindowY", "0");
+        skin.window_x = resolve_window_pos(&sx, work.left, work.width(), w);
+        skin.window_y = resolve_window_pos(&sy, work.top, work.height(), h);
+        if let Ok(canvas) = Canvas::new(w, h) {
+            let hwnd = create_skin_window(&skin);
+            app.skins.push(LiveSkin {
+                skin,
+                canvas,
+                hwnd,
+                config: e.config.clone(),
+                ini_file: file,
+            });
         }
     }
     for ls in &mut app.skins {

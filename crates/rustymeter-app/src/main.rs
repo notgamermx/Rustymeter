@@ -21,6 +21,22 @@ fn main() {
                 println!("  Rustymeter.exe --help              Print this help message");
                 return;
             }
+            "--render" => {
+                if args.len() < 4 {
+                    eprintln!("Usage: Rustymeter.exe --render <skinsRoot> <skin.ini> <out.bmp>");
+                    std::process::exit(2);
+                }
+                match rustymeter_core::app::render_skin_preview(&args[1], &args[2], &args[3]) {
+                    Ok(()) => {
+                        println!("Wrote {}", args[3]);
+                        return;
+                    }
+                    Err(e) => {
+                        eprintln!("ERROR: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
             "--check-skins" => {
                 let target = args
                     .get(1)
