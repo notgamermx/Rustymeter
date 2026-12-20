@@ -215,6 +215,30 @@ impl Canvas {
         }
     }
 
+    pub fn fill_rounded_rect(&mut self, rect: RectF, rx: f32, ry: f32, color: ColorF) {
+        if color.a <= 0.0 {
+            return;
+        }
+        let r = D2D1_ROUNDED_RECT { rect: rect.to_d2d(), radiusX: rx, radiusY: ry };
+        unsafe {
+            if let Ok(brush) = self.rt.CreateSolidColorBrush(&color.to_d2d(), None) {
+                self.rt.FillRoundedRectangle(&r, &brush);
+            }
+        }
+    }
+
+    pub fn draw_rounded_rect(&mut self, rect: RectF, rx: f32, ry: f32, color: ColorF, stroke_width: f32) {
+        if color.a <= 0.0 || stroke_width <= 0.0 {
+            return;
+        }
+        let r = D2D1_ROUNDED_RECT { rect: rect.to_d2d(), radiusX: rx, radiusY: ry };
+        unsafe {
+            if let Ok(brush) = self.rt.CreateSolidColorBrush(&color.to_d2d(), None) {
+                self.rt.DrawRoundedRectangle(&r, &brush, stroke_width, None);
+            }
+        }
+    }
+
     pub fn draw_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, color: ColorF, width: f32) {
         if color.a <= 0.0 || width <= 0.0 {
             return;

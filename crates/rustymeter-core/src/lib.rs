@@ -6,6 +6,7 @@ pub mod command_handler;
 pub mod config_parser;
 pub mod if_actions;
 pub mod lua_script;
+pub mod manage_ui;
 pub mod measures;
 pub mod meters;
 pub mod skin;
