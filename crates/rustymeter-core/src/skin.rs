@@ -310,6 +310,10 @@ impl Skin {
     }
 
     pub fn render_to_canvas(&self, canvas: &mut Canvas) -> Result<(), String> {
+        let fonts_dir = self.parser.resource_path.join("Fonts");
+        if fonts_dir.is_dir() {
+            canvas.load_fonts_from_dir(&fonts_dir);
+        }
         let (w, h) = self.bounds();
         canvas.resize(w, h)?;
         canvas.begin_draw();

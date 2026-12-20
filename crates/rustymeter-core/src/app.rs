@@ -595,9 +595,40 @@ fn open_skin_file(app: &mut AppState, path: &Path) -> Result<(), String> {
         let info = crate::skin_installer::install_rmskin(path, &app.skins_dir, &app.settings_dir)?;
         app.registry = SkinRegistry::scan(&app.skins_dir);
 
-        // Try loading the skin specified by RMSKIN.ini `Load=...`, else load the first newly added skin
+        // Handle LoadType=Layout (e.g. Layouts\Mond\Rainmeter.ini) or LoadType=Skin
         let mut loaded = false;
-        if !info.load.is_empty() {
+        if info.load_type.eq_ignore_ascii_case("Layout") && !info.load.is_empty() {
+            let layout_ini = app.settings_dir.join("Layouts").join(&info.load).join("Rainmeter.ini");
+            if layout_ini.exists() {
+                let sections = rustymeter_common::ini::read_section_names(&layout_ini);
+                let entries = app.registry.entries.clone();
+                for sec in sections {
+                    if sec.eq_ignore_ascii_case("Rainmeter") {
+                        continue;
+                    }
+                    let active: usize = read_value(&layout_ini, &sec, "Active", "0")
+                        .trim()
+                        .parse()
+                        .unwrap_or(0);
+                    if active == 0 {
+                        continue;
+                    }
+                    if let Some(entry) = entries.iter().find(|e| e.config.eq_ignore_ascii_case(&sec)) {
+                        if let Some(file) = entry.ini_files.get(active - 1).or_else(|| entry.ini_files.first()) {
+                            let wx = read_value(&layout_ini, &sec, "WindowX", "100");
+                            let wy = read_value(&layout_ini, &sec, "WindowY", "100");
+                            let _ = write_key_value(&app.ini_path, &entry.config, "Active", &active.to_string());
+                            let _ = write_key_value(&app.ini_path, &entry.config, "WindowX", &wx);
+                            let _ = write_key_value(&app.ini_path, &entry.config, "WindowY", &wy);
+                            let ini = entry.folder_path.join(file);
+                            if activate_skin_ini(app, &ini, &entry.config, file).is_ok() {
+                                loaded = true;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if !info.load.is_empty() {
             let load_norm = info.load.replace('/', "\\");
             let candidate = app.skins_dir.join(&load_norm);
             if candidate.exists() && candidate.is_file() {

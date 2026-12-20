@@ -240,31 +240,57 @@ pub fn parse_substitute(raw: &str) -> Vec<SubstituteRule> {
     if trimmed.is_empty() {
         return rules;
     }
-    let mut items = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    let mut qchar = '"';
-    for c in trimmed.chars() {
-        if (c == '"' || c == '\'') && !in_q {
-            in_q = true;
-            qchar = c;
-        } else if in_q && c == qchar {
-            in_q = false;
-        } else if c == ',' && !in_q {
-            items.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
+
+    // If INI quote-stripping removed the outer quotes from `"a":"b","c":"d"`,
+    // restore them so quoted pairs stay balanced.
+    let owned;
+    let src = if !trimmed.starts_with('"') && !trimmed.starts_with('\'') && trimmed.contains("\":\"") {
+        owned = format!("\"{trimmed}\"");
+        owned.as_str()
+    } else if !trimmed.starts_with('\'') && !trimmed.starts_with('"') && trimmed.contains("':'") {
+        owned = format!("'{trimmed}'");
+        owned.as_str()
+    } else {
+        trimmed
+    };
+
+    let mut chars = src.chars().peekable();
+    let read_token = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>, stop: char| -> String {
+        while matches!(chars.peek(), Some(c) if c.is_whitespace()) {
+            chars.next();
         }
-    }
-    if !cur.is_empty() {
-        items.push(cur);
-    }
-    for item in items {
-        if let Some((pat, rep)) = item.split_once(':') {
-            rules.push(SubstituteRule {
-                pattern: pat.trim().to_owned(),
-                replacement: rep.trim().to_owned(),
-            });
+        let mut buf = String::new();
+        if matches!(chars.peek(), Some('"' | '\'')) {
+            let q = chars.next().unwrap();
+            while let Some(c) = chars.next() {
+                if c == q {
+                    break;
+                }
+                buf.push(c);
+            }
+            while matches!(chars.peek(), Some(c) if c.is_whitespace()) {
+                chars.next();
+            }
+            if chars.peek() == Some(&stop) {
+                chars.next();
+            }
+        } else {
+            while let Some(c) = chars.next() {
+                if c == stop {
+                    break;
+                }
+                buf.push(c);
+            }
+            return buf.trim().to_owned();
+        }
+        buf
+    };
+
+    while chars.peek().is_some() {
+        let pat = read_token(&mut chars, ':');
+        let rep = read_token(&mut chars, ',');
+        if !pat.is_empty() {
+            rules.push(SubstituteRule { pattern: pat, replacement: rep });
         }
     }
     rules

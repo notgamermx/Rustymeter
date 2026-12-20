@@ -1,6 +1,6 @@
 # Builds a portable Rustymeter app folder + zip (and setup.exe if Inno Setup is installed) in .\dist
 param(
-    [string]$Version = "0.1.2"
+    [string]$Version = "0.1.3"
 )
 $ErrorActionPreference = 'Stop'
 cargo build --workspace --release

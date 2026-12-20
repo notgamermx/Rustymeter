@@ -38,6 +38,8 @@ pub struct Canvas {
     d2d_factory: ID2D1Factory,
     dwrite_factory: IDWriteFactory,
     rt: ID2D1DCRenderTarget,
+    custom_fonts: Option<windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+    loaded_font_dir: Option<std::path::PathBuf>,
     mem_dc: HDC,
     dib: HBITMAP,
     old_obj: HGDIOBJ,
@@ -83,6 +85,8 @@ impl Canvas {
                 d2d_factory,
                 dwrite_factory,
                 rt,
+                custom_fonts: None,
+                loaded_font_dir: None,
                 mem_dc,
                 dib,
                 old_obj,
@@ -515,6 +519,53 @@ impl Canvas {
         }
     }
 
+    /// Loads all `.ttf` / `.otf` fonts from a skin's `@Resources\Fonts` folder into DirectWrite.
+    pub fn load_fonts_from_dir(&mut self, dir: &std::path::Path) {
+        if self.loaded_font_dir.as_deref() == Some(dir) {
+            return;
+        }
+        self.loaded_font_dir = Some(dir.to_path_buf());
+        self.custom_fonts = None;
+        if !dir.is_dir() {
+            return;
+        }
+        use windows::core::Interface;
+        use windows::Win32::Graphics::DirectWrite::{IDWriteFactory5, IDWriteFontCollection};
+        unsafe {
+            let Ok(f5) = self.dwrite_factory.cast::<IDWriteFactory5>() else { return; };
+            let Ok(builder) = f5.CreateFontSetBuilder() else { return; };
+            let mut added = 0usize;
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    let is_font = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf") || e.eq_ignore_ascii_case("ttc"))
+                        .unwrap_or(false);
+                    if !is_font {
+                        continue;
+                    }
+                    let wide = to_wide(&p.to_string_lossy());
+                    if let Ok(file) = f5.CreateFontFileReference(PCWSTR(wide.as_ptr()), None) {
+                        if builder.AddFontFile(&file).is_ok() {
+                            added += 1;
+                        }
+                    }
+                }
+            }
+            if added > 0 {
+                if let Ok(font_set) = builder.CreateFontSet() {
+                    if let Ok(col1) = f5.CreateFontCollectionFromFontSet(&font_set) {
+                        if let Ok(col) = col1.cast::<IDWriteFontCollection>() {
+                            self.custom_fonts = Some(col);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     unsafe fn create_dwrite_format(
         &self,
         format: &TextFormat,
@@ -526,9 +577,15 @@ impl Canvas {
         } else {
             DWRITE_FONT_STYLE_NORMAL
         };
+        let custom_col = self.custom_fonts.as_ref().filter(|col| {
+            let mut idx = 0u32;
+            let mut exists = windows::Win32::Foundation::BOOL(0);
+            col.FindFamilyName(PCWSTR(family.as_ptr()), &mut idx, &mut exists).is_ok()
+                && exists.as_bool()
+        });
         let tf = self.dwrite_factory.CreateTextFormat(
             PCWSTR(family.as_ptr()),
-            None,
+            custom_col,
             DWRITE_FONT_WEIGHT(format.font_weight as i32),
             style,
             DWRITE_FONT_STRETCH_NORMAL,

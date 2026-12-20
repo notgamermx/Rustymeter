@@ -43,7 +43,7 @@ impl Meter for StringMeter {
 
     fn extent_x(&self) -> (i32, i32) {
         let x = self.base.x;
-        let w = if self.base.w > 0 { self.base.w } else { 200 };
+        let w = if self.base.w > 0 { self.base.w } else { self.estimated_w() };
         if self.format.align.is_center_x() {
             (x - w / 2, x + w / 2)
         } else if self.format.align.is_right_x() {
@@ -95,6 +95,29 @@ impl Meter for StringMeter {
         // Rustymeter extension: extra spacing between letters, in DIPs.
         self.format.letter_spacing =
             parser.read_float(s, "LetterSpacing", 0.0, true, resolver) as f32;
+        // Standard Rainmeter InlineSetting support (e.g. CharacterSpacing | 10 | 10)
+        for i in 1..=16 {
+            let key = if i == 1 { "InlineSetting".into() } else { format!("InlineSetting{i}") };
+            let raw = parser.read_string(s, &key, "", true, resolver);
+            if raw.is_empty() {
+                if i == 1 { continue; }
+                break;
+            }
+            if let Some(setting) = rustymeter_gfx::InlineSetting::parse(&raw) {
+                match setting {
+                    rustymeter_gfx::InlineSetting::CharacterSpacing(lead, trail) => {
+                        self.format.letter_spacing = lead + trail;
+                    }
+                    rustymeter_gfx::InlineSetting::Size(sz) => self.format.font_size = sz,
+                    rustymeter_gfx::InlineSetting::Face(face) => self.format.font_face = face,
+                    rustymeter_gfx::InlineSetting::Weight(w) => self.format.font_weight = w,
+                    rustymeter_gfx::InlineSetting::Italic | rustymeter_gfx::InlineSetting::Oblique => {
+                        self.format.italic = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn update(&mut self, measures: &[Box<dyn Measure>]) {
@@ -142,6 +165,12 @@ impl Meter for StringMeter {
             _ => {}
         }
         self.rendered_text = full;
+        if !self.base.w_defined {
+            self.base.w = self.estimated_w() + self.base.padding.left + self.base.padding.right;
+        }
+        if !self.base.h_defined {
+            self.base.h = self.estimated_h() + self.base.padding.top + self.base.padding.bottom;
+        }
     }
 
     fn draw(&self, canvas: &mut Canvas, _images: &ImageCache) {
@@ -153,8 +182,8 @@ impl Meter for StringMeter {
             return;
         }
         let p = self.base.padding;
-        let w = if self.base.w > 0 { self.base.w } else { 200 };
-        let h = if self.base.h > 0 { self.base.h } else { (self.format.font_size_dips() * 1.6) as i32 };
+        let w = if self.base.w > 0 { self.base.w } else { self.estimated_w() };
+        let h = if self.base.h > 0 { self.base.h } else { self.estimated_h() };
 
         // In Rainmeter, StringAlign=Center centers around X, and Right aligns right edge to X.
         let left = if self.format.align.is_center_x() {
@@ -174,5 +203,18 @@ impl Meter for StringMeter {
             RectF::xywh(left, top, inner_w, inner_h),
             ColorF::from_color(self.font_color),
         );
+    }
+}
+
+impl StringMeter {
+    fn estimated_w(&self) -> i32 {
+        let chars = self.rendered_text.chars().count().max(1) as f32;
+        let glyph_w = self.format.font_size_dips() * 0.78 + self.format.letter_spacing.max(0.0);
+        ((chars * glyph_w + 24.0).ceil() as i32).max(60)
+    }
+
+    fn estimated_h(&self) -> i32 {
+        let lines = self.rendered_text.lines().count().max(1) as f32;
+        (self.format.font_size_dips() * 1.5 * lines).ceil() as i32
     }
 }

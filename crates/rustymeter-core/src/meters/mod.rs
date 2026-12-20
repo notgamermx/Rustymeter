@@ -214,13 +214,18 @@ impl MeterBase {
 
 pub fn parse_pos(s: &str) -> (i32, RelativePos) {
     let t = s.trim();
-    if let Some(rest) = t.strip_suffix('R') {
-        (rest.trim().parse::<f64>().unwrap_or(0.0) as i32, RelativePos::RelativeBR)
+    let (expr, rel) = if let Some(rest) = t.strip_suffix('R') {
+        (rest.trim(), RelativePos::RelativeBR)
     } else if let Some(rest) = t.strip_suffix('r') {
-        (rest.trim().parse::<f64>().unwrap_or(0.0) as i32, RelativePos::RelativeTL)
+        (rest.trim(), RelativePos::RelativeTL)
     } else {
-        (t.parse::<f64>().unwrap_or(0.0) as i32, RelativePos::Absolute)
-    }
+        (t, RelativePos::Absolute)
+    };
+    let val = expr
+        .parse::<f64>()
+        .or_else(|_| rustymeter_common::math_parser::MathParser::parse_simple(expr))
+        .unwrap_or(0.0);
+    (val.round() as i32, rel)
 }
 
 pub trait Meter: Send {
