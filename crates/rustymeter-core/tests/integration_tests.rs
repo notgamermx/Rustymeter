@@ -46,6 +46,9 @@ fn load_update_and_render_all_illustro_skins() {
             );
             skin.render_to_canvas(&mut canvas)
                 .unwrap_or_else(|e| panic!("Failed to render {}: {e}", path.display()));
+            if ini == "Clock.ini" || ini == "System.ini" {
+                assert_eq!(skin.bounds().0, 200, "{ini} should be 200px wide");
+            }
             loaded_count += 1;
         }
     }

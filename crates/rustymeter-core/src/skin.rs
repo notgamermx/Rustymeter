@@ -285,9 +285,12 @@ impl Skin {
             prev_y = b.y;
             prev_w = b.w;
             prev_h = b.h;
-            if !b.hidden {
-                max_w = max_w.max(b.x.max(0) + b.w.max(0));
-                max_h = max_h.max(b.y.max(0) + b.h.max(0));
+            let hidden = b.hidden;
+            let (by, bh) = (b.y, b.h);
+            if !hidden {
+                let (_, right) = mt.extent_x();
+                max_w = max_w.max(right.max(0));
+                max_h = max_h.max(by.max(0) + bh.max(0));
             }
         }
 

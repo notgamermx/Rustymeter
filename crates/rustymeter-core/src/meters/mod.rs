@@ -230,6 +230,12 @@ pub trait Meter: Send {
     fn update(&mut self, measures: &[Box<dyn Measure>]);
     fn draw(&self, canvas: &mut Canvas, images: &ImageCache);
     fn get_text(&self) -> Option<&str> { None }
+    /// Horizontal extent `(left, right)` occupied by the meter. Right/center aligned strings
+    /// extend left of / around their X position, like in Rainmeter.
+    fn extent_x(&self) -> (i32, i32) {
+        let b = self.base();
+        (b.x, b.x + b.w.max(0))
+    }
 }
 
 pub fn find_measure<'a>(measures: &'a [Box<dyn Measure>], name: &str) -> Option<&'a dyn Measure> {

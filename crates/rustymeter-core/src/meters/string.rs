@@ -41,6 +41,18 @@ impl Meter for StringMeter {
     fn base_mut(&mut self) -> &mut MeterBase { &mut self.base }
     fn get_text(&self) -> Option<&str> { Some(&self.rendered_text) }
 
+    fn extent_x(&self) -> (i32, i32) {
+        let x = self.base.x;
+        let w = if self.base.w > 0 { self.base.w } else { 200 };
+        if self.format.align.is_center_x() {
+            (x - w / 2, x + w / 2)
+        } else if self.format.align.is_right_x() {
+            (x - w, x)
+        } else {
+            (x, x + w)
+        }
+    }
+
     fn read_options(&mut self, parser: &ConfigParser, resolver: Option<&dyn SectionResolver>) {
         self.base.read_common_options(parser, resolver);
         let s = self.base.name.as_str();
