@@ -1,4 +1,13 @@
 //! Rustymeter desktop application entry point (`Rustymeter.exe`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+
+fn attach_parent_console() {
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -6,11 +15,13 @@ fn main() {
     if let Some(first) = args.first() {
         match first.as_str() {
             "--version" | "-V" => {
-                println!("Rustymeter 0.1.0 (https://github.com/notgamermx/Rustymeter)");
+                attach_parent_console();
+                println!("Rustymeter 0.1.2 (https://github.com/notgamermx/Rustymeter)");
                 return;
             }
             "--help" | "-h" => {
-                println!("Rustymeter 0.1.0 — Pure-Rust Rainmeter-compatible desktop customization tool");
+                attach_parent_console();
+                println!("Rustymeter 0.1.2 — Pure-Rust Rainmeter-compatible desktop customization tool");
                 println!("Repository: https://github.com/notgamermx/Rustymeter");
                 println!();
                 println!("Usage:");
@@ -23,6 +34,7 @@ fn main() {
                 return;
             }
             "--render" => {
+                attach_parent_console();
                 if args.len() < 4 {
                     eprintln!("Usage: Rustymeter.exe --render <skinsRoot> <skin.ini> <out.bmp>");
                     std::process::exit(2);
@@ -39,6 +51,7 @@ fn main() {
                 }
             }
             "--check-skins" => {
+                attach_parent_console();
                 let target = args
                     .get(1)
                     .map(|s| s.as_str())
@@ -67,6 +80,7 @@ fn main() {
             s if s.starts_with('!') => {
                 let cmd = args.join(" ");
                 if !rustymeter_core::app::forward_bang_to_running_instance(&cmd) {
+                    attach_parent_console();
                     eprintln!("No running Rustymeter instance found to receive: {cmd}");
                     std::process::exit(1);
                 }
@@ -83,6 +97,11 @@ fn main() {
                 }
             }
         }
+    }
+
+    // If Rustymeter is already running, focus its Manage window instead of spawning a second instance
+    if rustymeter_core::app::focus_running_instance() {
+        return;
     }
 
     let code = rustymeter_core::app::run_main();

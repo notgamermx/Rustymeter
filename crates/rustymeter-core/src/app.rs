@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::Graphics::Gdi::{GetStockObject, UpdateWindow, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -33,17 +33,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, LoadCursorW,
     LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
     SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW,
-    CW_USEDEFAULT, GWLP_USERDATA, HTCAPTION, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
-    IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNA, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY,
-    WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CW_USEDEFAULT, GWLP_USERDATA, HMENU, HTCAPTION, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_ARROW, IDI_APPLICATION, LBN_DBLCLK, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
+    LB_RESETCONTENT, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA,
+    WM_CREATE, WM_DESTROY, WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 pub const CONTROL_CLASS_NAME: &str = "DummyRainWClass";
 pub const CONTROL_WINDOW_NAME: &str = "Rainmeter control window";
 pub const SKIN_WINDOW_CLASS: &str = "RustymeterMeterWindow";
+pub const MANAGE_WINDOW_CLASS: &str = "RustymeterManageWindow";
 const WM_TRAYICON: u32 = WM_APP + 50;
 const TIMER_UPDATE_ID: usize = 1;
 const IDM_OPEN_FILE: u32 = 1000;
@@ -54,6 +58,13 @@ const IDM_OPEN_SKINS: u32 = 1004;
 const IDM_ABOUT: u32 = 1005;
 const IDM_EXIT: u32 = 1006;
 const IDM_SKIN_BASE: u32 = 2000;
+
+const IDC_SKIN_LIST: isize = 3001;
+const IDC_BTN_TOGGLE: isize = 3002;
+const IDC_BTN_OPEN: isize = 3003;
+const IDC_BTN_REFRESH: isize = 3004;
+const IDC_BTN_FOLDER: isize = 3005;
+const IDC_BTN_EXIT: isize = 3006;
 
 static GLOBAL_APP: OnceLock<Mutex<AppState>> = OnceLock::new();
 
@@ -75,6 +86,9 @@ pub struct AppState {
     pub registry: SkinRegistry,
     pub skins: Vec<LiveSkin>,
     pub control_hwnd: HWND,
+    pub manage_hwnd: HWND,
+    pub manage_list_hwnd: HWND,
+    pub manage_items: Vec<(String, String, PathBuf, usize)>,
 }
 
 unsafe impl Send for AppState {}
@@ -112,6 +126,22 @@ pub fn forward_file_to_running_instance(path: &Path) -> bool {
     let wide = to_wide(&abs.to_string_lossy());
     let cds = COPYDATASTRUCT {
         dwData: 2,
+        cbData: (wide.len() * std::mem::size_of::<u16>()) as u32,
+        lpData: wide.as_ptr() as *mut c_void,
+    };
+    unsafe {
+        let _ = SendMessageW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize));
+    }
+    true
+}
+
+pub fn focus_running_instance() -> bool {
+    let Some(hwnd) = find_existing_window() else {
+        return false;
+    };
+    let wide = to_wide("manage");
+    let cds = COPYDATASTRUCT {
+        dwData: 3,
         cbData: (wide.len() * std::mem::size_of::<u16>()) as u32,
         lpData: wide.as_ptr() as *mut c_void,
     };
@@ -221,6 +251,9 @@ pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
         registry,
         skins: Vec::new(),
         control_hwnd,
+        manage_hwnd: HWND::default(),
+        manage_list_hwnd: HWND::default(),
+        manage_items: Vec::new(),
     }));
 
     // Add tray icon
@@ -229,7 +262,7 @@ pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
     // Load saved/default skins
     load_initial_skins();
 
-    // If launched with a .ini or .rmskin path, open it immediately
+    // If launched with a .ini or .rmskin path, open it immediately; otherwise open Manager window
     if let Some(path) = initial_file {
         if let Some(app_m) = GLOBAL_APP.get() {
             let mut app = app_m.lock();
@@ -241,6 +274,8 @@ pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
                 }
             }
         }
+    } else {
+        show_manage_window();
     }
 
     unsafe {
@@ -407,15 +442,27 @@ fn apply_zpos(hwnd: HWND, z: ZPosition) {
     }
 }
 
+fn load_app_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        LoadIconW(hinst, PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default()
+    }
+}
+
 fn register_window_classes(hinstance: windows::Win32::Foundation::HINSTANCE) {
     let ctrl_cls = to_wide(CONTROL_CLASS_NAME);
     let skin_cls = to_wide(SKIN_WINDOW_CLASS);
+    let manage_cls = to_wide(MANAGE_WINDOW_CLASS);
+    let icon = load_app_icon();
     unsafe {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         let wc_ctrl = WNDCLASSW {
             lpfnWndProc: Some(control_wnd_proc),
             hInstance: hinstance,
             hCursor: cursor,
+            hIcon: icon,
             lpszClassName: PCWSTR(ctrl_cls.as_ptr()),
             ..Default::default()
         };
@@ -429,6 +476,17 @@ fn register_window_classes(hinstance: windows::Win32::Foundation::HINSTANCE) {
             ..Default::default()
         };
         let _ = RegisterClassW(&wc_skin);
+
+        let wc_manage = WNDCLASSW {
+            lpfnWndProc: Some(manage_wnd_proc),
+            hInstance: hinstance,
+            hCursor: cursor,
+            hIcon: icon,
+            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut c_void),
+            lpszClassName: PCWSTR(manage_cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc_manage);
     }
 }
 
@@ -439,7 +497,7 @@ fn add_tray_icon(hwnd: HWND) {
         uID: 1,
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: WM_TRAYICON,
-        hIcon: unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() },
+        hIcon: load_app_icon(),
         ..Default::default()
     };
     let tip = "Rustymeter";
@@ -667,6 +725,12 @@ fn show_tray_menu(hwnd: HWND) {
         let _ = AppendMenuW(
             menu,
             MF_STRING,
+            IDM_MANAGE as usize,
+            PCWSTR(to_wide("Manage Rustymeter...").as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
             IDM_OPEN_FILE as usize,
             PCWSTR(to_wide("Open skin (.ini / .rmskin)...").as_ptr()),
         );
@@ -768,8 +832,11 @@ fn show_tray_menu(hwnd: HWND) {
                     shell_open(&app.skins_dir.to_string_lossy(), "", None);
                 }
             }
-            IDM_ABOUT | IDM_MANAGE => {
-                let text = to_wide("Rustymeter v0.1.0\nPure-Rust desktop customization engine.\nhttps://github.com/notgamermx/Rustymeter");
+            IDM_MANAGE => {
+                show_manage_window();
+            }
+            IDM_ABOUT => {
+                let text = to_wide("Rustymeter v0.1.2\nPure-Rust desktop customization engine.\nhttps://github.com/notgamermx/Rustymeter");
                 let cap = to_wide("Rustymeter");
                 let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONINFORMATION);
             }
@@ -810,10 +877,14 @@ unsafe extern "system" fn control_wnd_proc(
             let cds = &*(lparam.0 as *const COPYDATASTRUCT);
             if !cds.lpData.is_null() && cds.cbData > 0 {
                 let text = rustymeter_common::string_parser::from_wide_ptr(cds.lpData as *const u16);
-                if let Some(app_m) = GLOBAL_APP.get() {
+                if cds.dwData == 3 {
+                    show_manage_window();
+                } else if let Some(app_m) = GLOBAL_APP.get() {
                     let mut app = app_m.lock();
                     if cds.dwData == 2 {
                         let _ = open_skin_file(&mut app, Path::new(&text));
+                        drop(app);
+                        refresh_manage_list();
                     } else {
                         for ls in &mut app.skins {
                             ls.skin.execute_command(&text);
@@ -886,6 +957,260 @@ unsafe extern "system" fn skin_wnd_proc(
             LRESULT(0)
         }
         WM_CLOSE => LRESULT(0),
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn show_manage_window() {
+    let Some(app_m) = GLOBAL_APP.get() else { return; };
+    let existing = app_m.lock().manage_hwnd;
+    if !existing.0.is_null() {
+        refresh_manage_list();
+        unsafe {
+            let _ = ShowWindow(existing, SW_SHOW);
+            let _ = SetForegroundWindow(existing);
+        }
+        return;
+    }
+
+    let hinst = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+    let cls = to_wide(MANAGE_WINDOW_CLASS);
+    let title = to_wide("Rustymeter — Manage Skins");
+    let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            style,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            520,
+            400,
+            HWND::default(),
+            None,
+            hinst,
+            None,
+        )
+        .unwrap_or_default()
+    };
+    if hwnd.0.is_null() {
+        return;
+    }
+
+    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+    let lb_cls = to_wide("LISTBOX");
+    let list_hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            PCWSTR(lb_cls.as_ptr()),
+            PCWSTR::null(),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(LBS_NOTIFY as u32),
+            12,
+            12,
+            340,
+            335,
+            hwnd,
+            HMENU(IDC_SKIN_LIST as *mut c_void),
+            hinst,
+            None,
+        )
+        .unwrap_or_default()
+    };
+    unsafe {
+        let _ = SendMessageW(list_hwnd, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+    }
+
+    let btn_cls = to_wide("BUTTON");
+    let buttons = [
+        (IDC_BTN_TOGGLE, "Load / Unload", 12),
+        (IDC_BTN_OPEN, "Open .ini / .rmskin...", 52),
+        (IDC_BTN_REFRESH, "Refresh All", 92),
+        (IDC_BTN_FOLDER, "Skins Folder", 132),
+        (IDC_BTN_EXIT, "Exit Rustymeter", 315),
+    ];
+    for (id, label, y) in buttons {
+        let lbl = to_wide(label);
+        unsafe {
+            if let Ok(b) = CreateWindowExW(
+                Default::default(),
+                PCWSTR(btn_cls.as_ptr()),
+                PCWSTR(lbl.as_ptr()),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                364,
+                y,
+                132,
+                30,
+                hwnd,
+                HMENU(id as *mut c_void),
+                hinst,
+                None,
+            ) {
+                let _ = SendMessageW(b, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+            }
+        }
+    }
+
+    {
+        let mut app = app_m.lock();
+        app.manage_hwnd = hwnd;
+        app.manage_list_hwnd = list_hwnd;
+    }
+    refresh_manage_list();
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = UpdateWindow(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+fn refresh_manage_list() {
+    let Some(app_m) = GLOBAL_APP.get() else { return; };
+    let (list_hwnd, labels) = {
+        let mut app = app_m.lock();
+        if app.manage_list_hwnd.0.is_null() {
+            return;
+        }
+        app.registry = SkinRegistry::scan(&app.skins_dir);
+        app.manage_items.clear();
+        let mut labels = Vec::new();
+        let entries = app.registry.entries.clone();
+        for entry in entries {
+            for (idx, file) in entry.ini_files.iter().enumerate() {
+                let active = app.skins.iter().any(|s| {
+                    s.config.eq_ignore_ascii_case(&entry.config)
+                        && s.ini_file.eq_ignore_ascii_case(file)
+                });
+                let prefix = if active { "[Active] " } else { "         " };
+                labels.push(format!("{prefix}{}\\{file}", entry.config));
+                app.manage_items.push((
+                    entry.config.clone(),
+                    file.clone(),
+                    entry.folder_path.join(file),
+                    idx + 1,
+                ));
+            }
+        }
+        (app.manage_list_hwnd, labels)
+    };
+
+    unsafe {
+        let _ = SendMessageW(list_hwnd, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
+        for lbl in labels {
+            let w = to_wide(&lbl);
+            let _ = SendMessageW(list_hwnd, LB_ADDSTRING, WPARAM(0), LPARAM(w.as_ptr() as isize));
+        }
+    }
+}
+
+fn toggle_selected_manage_skin(owner: HWND) {
+    let Some(app_m) = GLOBAL_APP.get() else { return; };
+    let list_hwnd = app_m.lock().manage_list_hwnd;
+    if list_hwnd.0.is_null() {
+        return;
+    }
+    let sel = unsafe { SendMessageW(list_hwnd, LB_GETCURSEL, WPARAM(0), LPARAM(0)).0 };
+    if sel < 0 {
+        return;
+    }
+    let idx = sel as usize;
+    let err = {
+        let mut app = app_m.lock();
+        let Some((cfg, file, path, active_idx)) = app.manage_items.get(idx).cloned() else {
+            return;
+        };
+        if let Some(pos) = app
+            .skins
+            .iter()
+            .position(|s| s.config.eq_ignore_ascii_case(&cfg) && s.ini_file.eq_ignore_ascii_case(&file))
+        {
+            let old = app.skins.remove(pos);
+            unsafe {
+                let _ = DestroyWindow(old.hwnd);
+            }
+            let _ = write_key_value(&app.ini_path, &cfg, "Active", "0");
+            None
+        } else {
+            match activate_skin_ini(&mut app, &path, &cfg, &file) {
+                Ok(()) => {
+                    let _ = write_key_value(&app.ini_path, &cfg, "Active", &active_idx.to_string());
+                    None
+                }
+                Err(e) => Some(format!("Could not load {cfg}\\{file}:\n{e}")),
+            }
+        }
+    };
+    refresh_manage_list();
+    if let Some(msg) = err {
+        let text = to_wide(&msg);
+        let cap = to_wide("Rustymeter");
+        unsafe {
+            let _ = MessageBoxW(owner, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+        }
+    }
+}
+
+unsafe extern "system" fn manage_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as isize;
+            let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            match id {
+                IDC_BTN_TOGGLE => toggle_selected_manage_skin(hwnd),
+                IDC_SKIN_LIST if code == LBN_DBLCLK => toggle_selected_manage_skin(hwnd),
+                IDC_BTN_OPEN => {
+                    if let Some(picked) = pick_skin_file_dialog(hwnd) {
+                        if let Some(app_m) = GLOBAL_APP.get() {
+                            let res = {
+                                let mut app = app_m.lock();
+                                open_skin_file(&mut app, &picked)
+                            };
+                            refresh_manage_list();
+                            if let Err(e) = res {
+                                let text = to_wide(&format!("Could not open {}:\n{e}", picked.display()));
+                                let cap = to_wide("Rustymeter");
+                                let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+                            }
+                        }
+                    }
+                }
+                IDC_BTN_REFRESH => {
+                    if let Some(app_m) = GLOBAL_APP.get() {
+                        let mut app = app_m.lock();
+                        for ls in &mut app.skins {
+                            ls.skin.execute_bang(Bang::Refresh, &[]);
+                            let _ = ls.skin.render_to_canvas(&mut ls.canvas);
+                            ls.canvas.present_layered(ls.hwnd, ls.skin.window_x, ls.skin.window_y, ls.skin.alpha);
+                        }
+                    }
+                    refresh_manage_list();
+                }
+                IDC_BTN_FOLDER => {
+                    if let Some(app_m) = GLOBAL_APP.get() {
+                        let dir = app_m.lock().skins_dir.to_string_lossy().into_owned();
+                        shell_open(&dir, "", None);
+                    }
+                }
+                IDC_BTN_EXIT => {
+                    if let Some(app_m) = GLOBAL_APP.get() {
+                        let ctrl = app_m.lock().control_hwnd;
+                        let _ = DestroyWindow(ctrl);
+                    }
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            // Hide Manager to tray while keeping desktop skins running
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
