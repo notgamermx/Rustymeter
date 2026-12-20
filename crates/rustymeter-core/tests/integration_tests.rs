@@ -20,7 +20,8 @@ fn load_update_and_render_all_illustro_skins() {
     let illustro = skins_root.join("illustro");
     assert!(illustro.exists(), "Build/Skins/illustro must exist");
 
-    let reg = SkinRegistry::scan(&skins_root);
+    let mut reg = SkinRegistry::scan(&skins_root);
+    reg.entries.retain(|e| e.config.starts_with("illustro"));
     assert!(
         reg.entries.len() >= 6,
         "Expected all illustro skin folders, got {}",
@@ -53,6 +54,19 @@ fn load_update_and_render_all_illustro_skins() {
         }
     }
     assert_eq!(loaded_count, 8, "Expected 8 bundled illustro .ini skins");
+}
+
+#[test]
+fn horizon_skins_render_with_expected_size() {
+    let skins_root = repo_root().join("Build").join("Skins");
+    let builtins = BuiltinVars { skins_path: skins_root.clone(), ..Default::default() };
+    let mut canvas = Canvas::new(100, 100).unwrap();
+    for (rel, w) in [("Horizon/Clock/Clock.ini", 560), ("Horizon/Stats/Stats.ini", 250)] {
+        let path = skins_root.join(rel);
+        let skin = Skin::load_from_file(&path, &skins_root, &builtins).unwrap();
+        assert_eq!(skin.bounds().0, w, "{rel} width");
+        skin.render_to_canvas(&mut canvas).unwrap();
+    }
 }
 
 #[test]

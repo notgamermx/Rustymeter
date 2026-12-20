@@ -15,25 +15,30 @@ use rustymeter_gfx::Canvas;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
-    MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CW_USEDEFAULT,
-    GWLP_USERDATA, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION,
-    MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP, WM_CLOSE,
-    WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, LoadCursorW,
+    LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
+    SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW,
+    CW_USEDEFAULT, GWLP_USERDATA, HTCAPTION, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
+    IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNA, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY,
+    WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub const CONTROL_CLASS_NAME: &str = "DummyRainWClass";
@@ -41,12 +46,14 @@ pub const CONTROL_WINDOW_NAME: &str = "Rainmeter control window";
 pub const SKIN_WINDOW_CLASS: &str = "RustymeterMeterWindow";
 const WM_TRAYICON: u32 = WM_APP + 50;
 const TIMER_UPDATE_ID: usize = 1;
+const IDM_OPEN_FILE: u32 = 1000;
 const IDM_MANAGE: u32 = 1001;
 const IDM_REFRESH_ALL: u32 = 1002;
 const IDM_EDIT_SETTINGS: u32 = 1003;
 const IDM_OPEN_SKINS: u32 = 1004;
 const IDM_ABOUT: u32 = 1005;
 const IDM_EXIT: u32 = 1006;
+const IDM_SKIN_BASE: u32 = 2000;
 
 static GLOBAL_APP: OnceLock<Mutex<AppState>> = OnceLock::new();
 
@@ -97,6 +104,23 @@ pub fn forward_bang_to_running_instance(command: &str) -> bool {
     true
 }
 
+pub fn forward_file_to_running_instance(path: &Path) -> bool {
+    let Some(hwnd) = find_existing_window() else {
+        return false;
+    };
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let wide = to_wide(&abs.to_string_lossy());
+    let cds = COPYDATASTRUCT {
+        dwData: 2,
+        cbData: (wide.len() * std::mem::size_of::<u16>()) as u32,
+        lpData: wide.as_ptr() as *mut c_void,
+    };
+    unsafe {
+        let _ = SendMessageW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize));
+    }
+    true
+}
+
 pub fn validate_skins_dir(dir: impl AsRef<Path>) -> Result<Vec<(PathBuf, usize, usize, (i32, i32))>, String> {
     let root = dir.as_ref();
     if !root.exists() {
@@ -138,6 +162,10 @@ pub fn render_skin_preview(
 }
 
 pub fn run_main() -> i32 {
+    run_main_with_file(None)
+}
+
+pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
     let mutex_name = to_wide("Rustymeter_SingleInstance_Mutex");
     let _mutex = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) };
 
@@ -146,7 +174,7 @@ pub fn run_main() -> i32 {
     let ini_path = settings_dir.join("Rustymeter.ini");
     let _ = std::fs::create_dir_all(&skins_dir);
 
-    // Seed default illustro skins if user skins folder is empty
+    // Seed default skins if missing
     bootstrap_default_skins(&skins_dir);
 
     let builtins = BuiltinVars {
@@ -198,8 +226,22 @@ pub fn run_main() -> i32 {
     // Add tray icon
     add_tray_icon(control_hwnd);
 
-    // Load default welcome/clock/system skins if present
+    // Load saved/default skins
     load_initial_skins();
+
+    // If launched with a .ini or .rmskin path, open it immediately
+    if let Some(path) = initial_file {
+        if let Some(app_m) = GLOBAL_APP.get() {
+            let mut app = app_m.lock();
+            if let Err(e) = open_skin_file(&mut app, &path) {
+                let text = to_wide(&format!("Could not open {}:\n{e}", path.display()));
+                let cap = to_wide("Rustymeter");
+                unsafe {
+                    let _ = MessageBoxW(control_hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+                }
+            }
+        }
+    }
 
     unsafe {
         let _ = SetTimer(control_hwnd, TIMER_UPDATE_ID, 1000, None);
@@ -421,10 +463,234 @@ fn remove_tray_icon(hwnd: HWND) {
     }
 }
 
+fn activate_skin_ini(app: &mut AppState, ini_path: &Path, config: &str, file: &str) -> Result<(), String> {
+    // Unload any existing skin for the same config first
+    if let Some(pos) = app
+        .skins
+        .iter()
+        .position(|s| s.config.eq_ignore_ascii_case(config))
+    {
+        let old = app.skins.remove(pos);
+        unsafe {
+            let _ = DestroyWindow(old.hwnd);
+        }
+    }
+
+    let skins_root = if ini_path.starts_with(&app.skins_dir) {
+        app.skins_dir.clone()
+    } else {
+        ini_path
+            .parent()
+            .and_then(|p| p.parent())
+            .unwrap_or_else(|| ini_path.parent().unwrap_or(Path::new(".")))
+            .to_path_buf()
+    };
+
+    let mut skin = Skin::load_from_file(ini_path, &skins_root, &app.builtins)
+        .map_err(|e| format!("Failed to load skin: {e}"))?;
+    let (w, h) = skin.bounds();
+
+    let work = rustymeter_common::win_util::enumerate_monitors()
+        .into_iter()
+        .find(|m| m.is_primary)
+        .map(|m| m.work)
+        .unwrap_or_default();
+    let sx = read_value(&app.ini_path, config, "WindowX", "100");
+    let sy = read_value(&app.ini_path, config, "WindowY", "100");
+    skin.window_x = resolve_window_pos(&sx, work.left, work.width(), w);
+    skin.window_y = resolve_window_pos(&sy, work.top, work.height(), h);
+
+    let mut canvas = Canvas::new(w, h)?;
+    let hwnd = create_skin_window(&skin);
+    skin.render_to_canvas(&mut canvas)?;
+    canvas.present_layered(hwnd, skin.window_x, skin.window_y, skin.alpha);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNA);
+        let _ = UpdateWindow(hwnd);
+    }
+    apply_zpos(hwnd, skin.z_pos);
+
+    app.skins.push(LiveSkin {
+        skin,
+        canvas,
+        hwnd,
+        config: config.to_owned(),
+        ini_file: file.to_owned(),
+    });
+    Ok(())
+}
+
+fn open_skin_file(app: &mut AppState, path: &Path) -> Result<(), String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if ext == "rmskin" {
+        let before: std::collections::HashSet<String> = app
+            .registry
+            .entries
+            .iter()
+            .map(|e| e.config.to_ascii_lowercase())
+            .collect();
+        let info = crate::skin_installer::install_rmskin(path, &app.skins_dir, &app.settings_dir)?;
+        app.registry = SkinRegistry::scan(&app.skins_dir);
+
+        // Try loading the skin specified by RMSKIN.ini `Load=...`, else load the first newly added skin
+        let mut loaded = false;
+        if !info.load.is_empty() {
+            let load_norm = info.load.replace('/', "\\");
+            let candidate = app.skins_dir.join(&load_norm);
+            if candidate.exists() && candidate.is_file() {
+                let rel_cfg = candidate
+                    .strip_prefix(&app.skins_dir)
+                    .ok()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_string_lossy().replace('/', "\\"))
+                    .unwrap_or_else(|| info.name.clone());
+                let file = candidate
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Skin.ini".into());
+                activate_skin_ini(app, &candidate, &rel_cfg, &file)?;
+                let _ = write_key_value(&app.ini_path, &rel_cfg, "Active", "1");
+                loaded = true;
+            }
+        }
+        if !loaded {
+            let entries = app.registry.entries.clone();
+            if let Some(entry) = entries
+                .iter()
+                .find(|e| !before.contains(&e.config.to_ascii_lowercase()))
+            {
+                if let Some(file) = entry.ini_files.first() {
+                    let ini = entry.folder_path.join(file);
+                    activate_skin_ini(app, &ini, &entry.config, file)?;
+                    let _ = write_key_value(&app.ini_path, &entry.config, "Active", "1");
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if ext == "ini" {
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Skin.ini".into());
+        let config = path
+            .strip_prefix(&app.skins_dir)
+            .ok()
+            .and_then(|p| p.parent())
+            .map(|p| p.to_string_lossy().replace('/', "\\"))
+            .unwrap_or_else(|| {
+                path.parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "External".into())
+            });
+        activate_skin_ini(app, path, &config, &file)?;
+        if path.starts_with(&app.skins_dir) {
+            app.registry = SkinRegistry::scan(&app.skins_dir);
+            if let Some(entry) = app
+                .registry
+                .entries
+                .iter()
+                .find(|e| e.config.eq_ignore_ascii_case(&config))
+            {
+                if let Some(idx) = entry
+                    .ini_files
+                    .iter()
+                    .position(|f| f.eq_ignore_ascii_case(&file))
+                {
+                    let _ = write_key_value(&app.ini_path, &entry.config, "Active", &(idx + 1).to_string());
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    Err(format!("Unsupported file type '.{ext}'. Select a .ini or .rmskin file."))
+}
+
+fn pick_skin_file_dialog(owner: HWND) -> Option<PathBuf> {
+    let mut file_buf = vec![0u16; 1024];
+    let filter: Vec<u16> = "Rainmeter Skins (*.ini;*.rmskin)\0*.ini;*.rmskin\0Skin INI (*.ini)\0*.ini\0Skin Package (*.rmskin)\0*.rmskin\0All Files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title = to_wide("Open Skin (.ini or .rmskin)");
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    let ok = unsafe { GetOpenFileNameW(&mut ofn).as_bool() };
+    if !ok {
+        return None;
+    }
+    let len = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+    let s = String::from_utf16_lossy(&file_buf[..len]);
+    if s.is_empty() { None } else { Some(PathBuf::from(s)) }
+}
+
 fn show_tray_menu(hwnd: HWND) {
+    // Rescan skins and build a flat list of (config, file, active) for the Skins submenu
+    let mut skin_items: Vec<(String, String, PathBuf, usize, bool)> = Vec::new();
+    if let Some(app_m) = GLOBAL_APP.get() {
+        let mut app = app_m.lock();
+        app.registry = SkinRegistry::scan(&app.skins_dir);
+        for entry in &app.registry.entries {
+            for (idx, file) in entry.ini_files.iter().enumerate() {
+                let is_active = app.skins.iter().any(|s| {
+                    s.config.eq_ignore_ascii_case(&entry.config)
+                        && s.ini_file.eq_ignore_ascii_case(file)
+                });
+                skin_items.push((
+                    entry.config.clone(),
+                    file.clone(),
+                    entry.folder_path.join(file),
+                    idx + 1,
+                    is_active,
+                ));
+            }
+        }
+    }
+
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return; };
-        let _ = AppendMenuW(menu, MF_STRING, IDM_MANAGE as usize, PCWSTR(to_wide("Manage").as_ptr()));
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            IDM_OPEN_FILE as usize,
+            PCWSTR(to_wide("Open skin (.ini / .rmskin)...").as_ptr()),
+        );
+
+        if let Ok(skins_menu) = CreatePopupMenu() {
+            for (i, (cfg, file, _, _, active)) in skin_items.iter().enumerate() {
+                let label = format!("{cfg}\\{file}");
+                let flags = if *active { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(
+                    skins_menu,
+                    flags,
+                    (IDM_SKIN_BASE + i as u32) as usize,
+                    PCWSTR(to_wide(&label).as_ptr()),
+                );
+            }
+            let _ = AppendMenuW(
+                menu,
+                MF_POPUP,
+                skins_menu.0 as usize,
+                PCWSTR(to_wide("Skins").as_ptr()),
+            );
+        }
+
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, IDM_REFRESH_ALL as usize, PCWSTR(to_wide("Refresh all").as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, IDM_EDIT_SETTINGS as usize, PCWSTR(to_wide("Edit settings").as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN_SKINS as usize, PCWSTR(to_wide("Skins folder").as_ptr()));
@@ -438,7 +704,47 @@ fn show_tray_menu(hwnd: HWND) {
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, None);
         let _ = DestroyMenu(menu);
 
-        match cmd.0 as u32 {
+        let id = cmd.0 as u32;
+        if id >= IDM_SKIN_BASE && ((id - IDM_SKIN_BASE) as usize) < skin_items.len() {
+            let (cfg, file, path, active_idx, was_active) = &skin_items[(id - IDM_SKIN_BASE) as usize];
+            if let Some(app_m) = GLOBAL_APP.get() {
+                let mut app = app_m.lock();
+                if *was_active {
+                    if let Some(pos) = app
+                        .skins
+                        .iter()
+                        .position(|s| s.config.eq_ignore_ascii_case(cfg) && s.ini_file.eq_ignore_ascii_case(file))
+                    {
+                        let old = app.skins.remove(pos);
+                        let _ = DestroyWindow(old.hwnd);
+                        let _ = write_key_value(&app.ini_path, cfg, "Active", "0");
+                    }
+                } else {
+                    if let Err(e) = activate_skin_ini(&mut app, path, cfg, file) {
+                        let text = to_wide(&format!("Could not load {cfg}\\{file}:\n{e}"));
+                        let cap = to_wide("Rustymeter");
+                        let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+                    } else {
+                        let _ = write_key_value(&app.ini_path, cfg, "Active", &active_idx.to_string());
+                    }
+                }
+            }
+            return;
+        }
+
+        match id {
+            IDM_OPEN_FILE => {
+                if let Some(picked) = pick_skin_file_dialog(hwnd) {
+                    if let Some(app_m) = GLOBAL_APP.get() {
+                        let mut app = app_m.lock();
+                        if let Err(e) = open_skin_file(&mut app, &picked) {
+                            let text = to_wide(&format!("Could not open {}:\n{e}", picked.display()));
+                            let cap = to_wide("Rustymeter");
+                            let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+                        }
+                    }
+                }
+            }
             IDM_REFRESH_ALL => {
                 if let Some(app_m) = GLOBAL_APP.get() {
                     let mut app = app_m.lock();
@@ -503,11 +809,15 @@ unsafe extern "system" fn control_wnd_proc(
         WM_COPYDATA => {
             let cds = &*(lparam.0 as *const COPYDATASTRUCT);
             if !cds.lpData.is_null() && cds.cbData > 0 {
-                let cmd = rustymeter_common::string_parser::from_wide_ptr(cds.lpData as *const u16);
+                let text = rustymeter_common::string_parser::from_wide_ptr(cds.lpData as *const u16);
                 if let Some(app_m) = GLOBAL_APP.get() {
                     let mut app = app_m.lock();
-                    for ls in &mut app.skins {
-                        ls.skin.execute_command(&cmd);
+                    if cds.dwData == 2 {
+                        let _ = open_skin_file(&mut app, Path::new(&text));
+                    } else {
+                        for ls in &mut app.skins {
+                            ls.skin.execute_command(&text);
+                        }
                     }
                 }
             }
@@ -532,6 +842,47 @@ unsafe extern "system" fn skin_wnd_proc(
             let _ = CW_USEDEFAULT;
             let _ = GWLP_USERDATA;
             let _ = CREATESTRUCTW::default();
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let draggable = GLOBAL_APP
+                .get()
+                .map(|m| {
+                    m.lock()
+                        .skins
+                        .iter()
+                        .find(|s| s.hwnd == hwnd)
+                        .map(|s| s.skin.draggable)
+                        .unwrap_or(true)
+                })
+                .unwrap_or(true);
+            if draggable {
+                let _ = ReleaseCapture();
+                let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_EXITSIZEMOVE => {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                if let Some(app_m) = GLOBAL_APP.get() {
+                    let mut app = app_m.lock();
+                    let ini_path = app.ini_path.clone();
+                    if let Some(ls) = app.skins.iter_mut().find(|s| s.hwnd == hwnd) {
+                        ls.skin.window_x = rect.left;
+                        ls.skin.window_y = rect.top;
+                        let _ = write_key_value(&ini_path, &ls.config, "WindowX", &rect.left.to_string());
+                        let _ = write_key_value(&ini_path, &ls.config, "WindowY", &rect.top.to_string());
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            if let Some(app_m) = GLOBAL_APP.get() {
+                let ctrl = app_m.lock().control_hwnd;
+                show_tray_menu(ctrl);
+            }
             LRESULT(0)
         }
         WM_CLOSE => LRESULT(0),

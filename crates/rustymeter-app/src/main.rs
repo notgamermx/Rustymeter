@@ -15,6 +15,7 @@ fn main() {
                 println!();
                 println!("Usage:");
                 println!("  Rustymeter.exe                     Start Rustymeter on the desktop");
+                println!("  Rustymeter.exe <skin.ini|.rmskin>  Open or install and load a skin");
                 println!("  Rustymeter.exe !<Bang> [args...]   Send a bang command to running instance");
                 println!("  Rustymeter.exe --check-skins <dir> Validate and render all .ini skins headlessly");
                 println!("  Rustymeter.exe --version           Print version information");
@@ -71,7 +72,16 @@ fn main() {
                 }
                 return;
             }
-            _ => {}
+            path_arg => {
+                let p = std::path::PathBuf::from(path_arg);
+                if p.exists() {
+                    if rustymeter_core::app::forward_file_to_running_instance(&p) {
+                        return;
+                    }
+                    let code = rustymeter_core::app::run_main_with_file(Some(p));
+                    std::process::exit(code);
+                }
+            }
         }
     }
 
