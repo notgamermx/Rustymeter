@@ -12,6 +12,7 @@ pub mod meters;
 pub mod skin;
 pub mod skin_installer;
 pub mod skin_registry;
+pub mod wallpaper;
 
 pub use config_parser::{BuiltinVars, ConfigParser};
 pub use skin::Skin;

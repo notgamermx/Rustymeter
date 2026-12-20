@@ -131,7 +131,11 @@ pub fn parse_shape_def(def: &str) -> Option<ShapeDef> {
                 }
             }
             "fill" => {
-                if let Some(parsed) = parse_gradient(mod_val) {
+                if let Some(rest) = mod_val.trim().strip_prefix("Color").or_else(|| mod_val.trim().strip_prefix("color")) {
+                    if let Some(c) = parse_color(rest.trim()) {
+                        fill = if c.a <= 0.0 { ShapeFill::None } else { ShapeFill::Color(c.into()) };
+                    }
+                } else if let Some(parsed) = parse_gradient(mod_val) {
                     fill = parsed;
                 }
             }
@@ -145,6 +149,19 @@ pub fn parse_shape_def(def: &str) -> Option<ShapeDef> {
             }
             "strokecolor" => {
                 if let Some(c) = parse_color(mod_val) {
+                    if let Some(st) = &mut stroke {
+                        st.color = c.into();
+                    }
+                }
+            }
+            "stroke" => {
+                let color_str = mod_val
+                    .trim()
+                    .strip_prefix("Color")
+                    .or_else(|| mod_val.trim().strip_prefix("color"))
+                    .unwrap_or(mod_val)
+                    .trim();
+                if let Some(c) = parse_color(color_str) {
                     if let Some(st) = &mut stroke {
                         st.color = c.into();
                     }

@@ -100,8 +100,16 @@ impl ConfigParser {
         skins_root: impl AsRef<Path>,
         builtins: &BuiltinVars,
     ) -> std::io::Result<()> {
-        let ini_path = ini_path.as_ref().to_path_buf();
-        let skins_root = skins_root.as_ref();
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let ini_path = {
+            let p = ini_path.as_ref();
+            if p.is_absolute() { p.to_path_buf() } else { rustymeter_common::path_util::normalize_path(&cwd.join(p)) }
+        };
+        let skins_root_buf = {
+            let p = skins_root.as_ref();
+            if p.is_absolute() { p.to_path_buf() } else { rustymeter_common::path_util::normalize_path(&cwd.join(p)) }
+        };
+        let skins_root = skins_root_buf.as_path();
         self.sections.clear();
         self.variables.clear();
         self.builtins.clear();

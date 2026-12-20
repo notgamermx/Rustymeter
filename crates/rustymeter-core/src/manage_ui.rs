@@ -53,6 +53,7 @@ pub enum ManageAction {
     ToggleClickThrough,
     ToggleKeepOnScreen,
     OpenSkinsFolder,
+    LiveWallpaper,
     EditSettings,
     ExitApp,
     SelectRow(usize),
@@ -172,6 +173,7 @@ impl ManageUiState {
             (RectF::xywh(bx, pad + 38.0, btn_w, 30.0), "Open .ini / .rmskin...", ManageAction::OpenFile),
             (RectF::xywh(bx, pad + 76.0, btn_w, 30.0), "Refresh All", ManageAction::RefreshAll),
             (RectF::xywh(bx, pad + 114.0, btn_w, 30.0), "Skins Folder", ManageAction::OpenSkinsFolder),
+            (RectF::xywh(bx, pad + 152.0, btn_w, 30.0), "Live Wallpaper...", ManageAction::LiveWallpaper),
             (RectF::xywh(bx, hf - pad - 30.0, btn_w, 30.0), "Exit Rustymeter", ManageAction::ExitApp),
         ];
         for &(rect, _, action) in &side_buttons {

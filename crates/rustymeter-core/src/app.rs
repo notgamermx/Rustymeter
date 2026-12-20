@@ -919,6 +919,7 @@ unsafe extern "system" fn control_wnd_proc(
             LRESULT(1)
         }
         WM_DESTROY => {
+            crate::wallpaper::stop_live_wallpaper();
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -1222,6 +1223,9 @@ fn handle_manage_action(hwnd: HWND, action: ManageAction) {
             let dir = app_m.lock().skins_dir.to_string_lossy().into_owned();
             shell_open(&dir, "", None);
         }
+        ManageAction::LiveWallpaper => {
+            prompt_live_wallpaper(hwnd);
+        }
         ManageAction::EditSettings => {
             let (editor, ini) = {
                 let app = app_m.lock();
@@ -1230,6 +1234,7 @@ fn handle_manage_action(hwnd: HWND, action: ManageAction) {
             shell_open(&editor, &ini, None);
         }
         ManageAction::ExitApp => {
+            crate::wallpaper::stop_live_wallpaper();
             let ctrl = app_m.lock().control_hwnd;
             unsafe { let _ = DestroyWindow(ctrl); }
         }
@@ -1240,6 +1245,38 @@ fn lparam_xy(lparam: LPARAM) -> (f32, f32) {
     let x = (lparam.0 & 0xFFFF) as i16 as f32;
     let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
     (x, y)
+}
+
+fn prompt_live_wallpaper(owner: HWND) {
+    // Simple PowerShell InputBox dialog for pasting any YouTube URL (anime, car, etc.) or 'stop'
+    let script = r#"
+Add-Type -AssemblyName Microsoft.VisualBasic
+$v = [Microsoft.VisualBasic.Interaction]::InputBox(
+  "Paste a YouTube video link (anime, car, etc.) or local .mp4 path.`nType 'stop' to stop the live wallpaper.",
+  "Rustymeter — Live Wallpaper",
+  ""
+)
+Write-Output $v
+"#;
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .output();
+    let Ok(out) = out else { return; };
+    let input = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if input.is_empty() {
+        return;
+    }
+    if input.eq_ignore_ascii_case("stop") {
+        crate::wallpaper::stop_live_wallpaper();
+        return;
+    }
+    if let Err(e) = crate::wallpaper::start_youtube_wallpaper(&input) {
+        let text = to_wide(&e);
+        let cap = to_wide("Rustymeter — Live Wallpaper");
+        unsafe {
+            let _ = MessageBoxW(owner, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+        }
+    }
 }
 
 unsafe extern "system" fn manage_wnd_proc(
