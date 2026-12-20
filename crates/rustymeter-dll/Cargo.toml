@@ -1,0 +1,21 @@
+[package]
+name = "rustymeter-dll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[lib]
+name = "rustymeter"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustymeter-common.workspace = true
+rustymeter-core.workspace = true
+windows.workspace = true
+parking_lot.workspace = true
+
+[build-dependencies]
+cc.workspace = true

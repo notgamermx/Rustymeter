@@ -1,0 +1,15 @@
+[package]
+name = "rustymeter-gfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+rustymeter-common.workspace = true
+windows.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+regex.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "rustymeter-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "SkinInstaller"
+path = "src/main.rs"
+
+[dependencies]
+rustymeter-common.workspace = true
+rustymeter-core.workspace = true
+windows.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "rustymeter-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+rustymeter-common.workspace = true
+rustymeter-gfx.workspace = true
+windows.workspace = true
+regex.workspace = true
+encoding_rs.workspace = true
+mlua.workspace = true
+zip.workspace = true
+ureq.workspace = true
+libloading.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,39 @@
+name: build-nsis-plugins-signpath
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    environment:
+      name: signpath
+      deployment: false
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build NSIS plugins
+        run: .\Build\BuildInstallerPlugins.ps1
+        shell: pwsh
+
+      - name: Upload NSIS plugins
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: upload-plugins
+        with:
+          name: NSISPlugins-unsigned
+          path: BuildOut/Installer/Plugins/x86-unicode/*.dll
+          if-no-files-found: error
+
+      - name: Sign NSIS plugins
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_KEY }}'
+          organization-id: '2d37d539-98b7-4649-9469-4097b1099202'
+          project-slug: 'rainmeter'
+          signing-policy-slug: 'release-signing'
+          artifact-configuration-slug: 'zip'
+          github-artifact-id: '${{ steps.upload-plugins.outputs.artifact-id }}'
+          wait-for-completion: false

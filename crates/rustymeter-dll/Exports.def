@@ -1,0 +1,20 @@
+LIBRARY rustymeter
+EXPORTS
+	RmReadString
+	RmReadFormula
+	RmReplaceVariables
+	RmPathToAbsolute
+	RmExecute
+	RmGet
+	RmLog
+	RmLogF
+	LSLog
+	ReadConfigString
+	PluginBridge
+	RmReadStringFromSection
+	RmReadFormulaFromSection
+
+	; Private ordinals matching Rainmeter ABI
+	RainmeterMain		@1 NONAME
+	SkinInstallerMain	@8 NONAME
+	GetLanguageString	@9 NONAME

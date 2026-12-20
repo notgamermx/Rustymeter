@@ -1,0 +1,72 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rustymeter-common",
+    "crates/rustymeter-gfx",
+    "crates/rustymeter-core",
+    "crates/rustymeter-dll",
+    "crates/rustymeter-app",
+    "crates/rustymeter-installer",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+repository = "https://github.com/notgamermx/Rustymeter"
+homepage = "https://github.com/notgamermx/Rustymeter"
+authors = ["notgamermx", "Rustymeter Contributors"]
+
+[workspace.dependencies]
+rustymeter-common = { path = "crates/rustymeter-common" }
+rustymeter-gfx = { path = "crates/rustymeter-gfx" }
+rustymeter-core = { path = "crates/rustymeter-core" }
+windows = { version = "0.58", features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Environment",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+regex = "1"
+encoding_rs = "0.8"
+mlua = { version = "0.10", features = ["lua51", "vendored", "send"] }
+zip = "2"
+ureq = "2"
+libloading = "0.8"
+chrono = "0.4"
+indexmap = "2"
+parking_lot = "0.12"
+thiserror = "2"
+cc = "1"
+winresource = "0.1"

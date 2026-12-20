@@ -1,0 +1,17 @@
+[package]
+name = "rustymeter-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+windows.workspace = true
+encoding_rs.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+regex.workspace = true
