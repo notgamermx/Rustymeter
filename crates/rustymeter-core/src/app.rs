@@ -7,7 +7,7 @@ use crate::manage_ui::{read_skin_metadata, ManageAction, ManageSkinRow, ManageUi
 use crate::skin::{Skin, ZPosition};
 use crate::skin_registry::SkinRegistry;
 use parking_lot::Mutex;
-use rustymeter_common::ini::{read_value, write_key_value};
+use rustymeter_common::ini::{delete_section, read_value, write_key_value};
 use rustymeter_common::logger::Logger;
 use rustymeter_common::path_util::{appdata_settings_dir, exe_dir};
 use rustymeter_common::string_parser::to_wide;
@@ -37,8 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
     CREATESTRUCTW, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA, HTCAPTION, HWND_BOTTOM,
-    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_OK, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, IDYES, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
     WM_APP, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_EXITSIZEMOVE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -1223,6 +1223,9 @@ fn handle_manage_action(hwnd: HWND, action: ManageAction) {
             let dir = app_m.lock().skins_dir.to_string_lossy().into_owned();
             shell_open(&dir, "", None);
         }
+        ManageAction::RemoveSelected => {
+            remove_selected_manage_skin(hwnd);
+        }
         ManageAction::LiveWallpaper => {
             prompt_live_wallpaper(hwnd);
         }
@@ -1245,6 +1248,65 @@ fn lparam_xy(lparam: LPARAM) -> (f32, f32) {
     let x = (lparam.0 & 0xFFFF) as i16 as f32;
     let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
     (x, y)
+}
+
+fn remove_selected_manage_skin(owner: HWND) {
+    let Some(app_m) = GLOBAL_APP.get() else { return; };
+    let target = {
+        let app = app_m.lock();
+        let sel = app.manage_ui.selected;
+        app.manage_ui.rows.get(sel).cloned().map(|row| (row, app.skins_dir.clone()))
+    };
+    let Some((row, skins_dir)) = target else { return; };
+    let Some(skin_folder) = row.path.parent().map(|p| p.to_path_buf()) else { return; };
+    if !skin_folder.starts_with(&skins_dir) || skin_folder == skins_dir {
+        return;
+    }
+
+    let prompt = to_wide(&format!(
+        "Remove skin '{}'?\n\nThis will unload it and delete:\n{}",
+        row.config,
+        skin_folder.display()
+    ));
+    let cap = to_wide("Remove Skin — Rustymeter");
+    let ans = unsafe {
+        MessageBoxW(
+            owner,
+            PCWSTR(prompt.as_ptr()),
+            PCWSTR(cap.as_ptr()),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    if ans != IDYES {
+        return;
+    }
+
+    let err = {
+        let mut app = app_m.lock();
+        // Unload all active skins in that folder
+        let mut i = 0;
+        while i < app.skins.len() {
+            if app.skins[i].config.eq_ignore_ascii_case(&row.config) {
+                let old = app.skins.remove(i);
+                unsafe {
+                    let _ = DestroyWindow(old.hwnd);
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let _ = delete_section(&app.ini_path, &row.config);
+        std::fs::remove_dir_all(&skin_folder).err().map(|e| e.to_string())
+    };
+
+    refresh_manage_list();
+    if let Some(e) = err {
+        let text = to_wide(&format!("Could not remove {}:\n{e}", skin_folder.display()));
+        let cap = to_wide("Rustymeter");
+        unsafe {
+            let _ = MessageBoxW(owner, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+        }
+    }
 }
 
 fn prompt_live_wallpaper(owner: HWND) {

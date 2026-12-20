@@ -53,6 +53,7 @@ pub enum ManageAction {
     ToggleClickThrough,
     ToggleKeepOnScreen,
     OpenSkinsFolder,
+    RemoveSelected,
     LiveWallpaper,
     EditSettings,
     ExitApp,
@@ -171,9 +172,10 @@ impl ManageUiState {
         let side_buttons = [
             (RectF::xywh(bx, pad, btn_w, 30.0), "Load / Unload", ManageAction::ToggleSelected),
             (RectF::xywh(bx, pad + 38.0, btn_w, 30.0), "Open .ini / .rmskin...", ManageAction::OpenFile),
-            (RectF::xywh(bx, pad + 76.0, btn_w, 30.0), "Refresh All", ManageAction::RefreshAll),
-            (RectF::xywh(bx, pad + 114.0, btn_w, 30.0), "Skins Folder", ManageAction::OpenSkinsFolder),
-            (RectF::xywh(bx, pad + 152.0, btn_w, 30.0), "Live Wallpaper...", ManageAction::LiveWallpaper),
+            (RectF::xywh(bx, pad + 76.0, btn_w, 30.0), "Remove Skin", ManageAction::RemoveSelected),
+            (RectF::xywh(bx, pad + 114.0, btn_w, 30.0), "Refresh All", ManageAction::RefreshAll),
+            (RectF::xywh(bx, pad + 152.0, btn_w, 30.0), "Skins Folder", ManageAction::OpenSkinsFolder),
+            (RectF::xywh(bx, pad + 190.0, btn_w, 30.0), "Live Wallpaper...", ManageAction::LiveWallpaper),
             (RectF::xywh(bx, hf - pad - 30.0, btn_w, 30.0), "Exit Rustymeter", ManageAction::ExitApp),
         ];
         for &(rect, _, action) in &side_buttons {
