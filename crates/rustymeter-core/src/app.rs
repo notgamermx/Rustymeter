@@ -17,8 +17,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT, SRCCOPY,
 };
@@ -1023,17 +1022,6 @@ fn show_manage_window() {
         return;
     }
 
-    // Enable Windows 11 immersive dark titlebar
-    let dark: BOOL = BOOL(1);
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark as *const _ as *const c_void,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-    }
-
     app_m.lock().manage_hwnd = hwnd;
     refresh_manage_list();
     unsafe {
@@ -1138,6 +1126,10 @@ fn handle_manage_action(hwnd: HWND, action: ManageAction) {
             unsafe { let _ = InvalidateRect(hwnd, None, false); }
         }
         ManageAction::ToggleSelected => toggle_selected_manage_skin(hwnd),
+        ManageAction::ToggleRow(idx) => {
+            app_m.lock().manage_ui.selected = idx;
+            toggle_selected_manage_skin(hwnd);
+        }
         ManageAction::OpenFile => {
             if let Some(picked) = pick_skin_file_dialog(hwnd) {
                 let res = {

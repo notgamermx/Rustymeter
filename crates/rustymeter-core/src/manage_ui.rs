@@ -1,28 +1,29 @@
-//! Modern Direct2D/DirectWrite dark-mode "Rustymeter — Manage Skins" window.
+//! Clean light-mode Windows-style "Rustymeter — Manage Skins" UI with per-skin buttons.
 
 use rustymeter_common::ini::read_value;
 use rustymeter_gfx::{Canvas, ColorF, RectF, StringAlign, TextFormat};
 use std::path::PathBuf;
 
-pub const WIN_W: i32 = 780;
+pub const WIN_W: i32 = 800;
 pub const WIN_H: i32 = 540;
 
-const BG_MAIN: ColorF = ColorF::new(0.094, 0.102, 0.125, 1.0);      // #181A20
-const BG_PANEL: ColorF = ColorF::new(0.129, 0.145, 0.184, 1.0);     // #21252F
-const BG_ROW_HOVER: ColorF = ColorF::new(0.173, 0.196, 0.251, 1.0); // #2C3240
-const BG_ROW_SEL: ColorF = ColorF::new(0.184, 0.247, 0.369, 1.0);   // #2F3F5E
-const BORDER: ColorF = ColorF::new(0.220, 0.251, 0.318, 1.0);       // #384051
-const ACCENT: ColorF = ColorF::new(0.231, 0.510, 0.965, 1.0);       // #3B82F6
-const ACCENT_HOVER: ColorF = ColorF::new(0.329, 0.588, 0.988, 1.0); // #5496FC
-const GREEN: ColorF = ColorF::new(0.133, 0.773, 0.369, 1.0);        // #22C55E
-const GREEN_BG: ColorF = ColorF::new(0.133, 0.773, 0.369, 0.18);
-const DANGER: ColorF = ColorF::new(0.863, 0.251, 0.275, 1.0);       // #DC4046
-const DANGER_HOVER: ColorF = ColorF::new(0.937, 0.333, 0.357, 1.0);
-const BTN_BG: ColorF = ColorF::new(0.169, 0.192, 0.243, 1.0);       // #2B313E
-const BTN_HOVER: ColorF = ColorF::new(0.224, 0.255, 0.322, 1.0);
-const TEXT_PRI: ColorF = ColorF::new(0.953, 0.961, 0.976, 1.0);     // #F3F5F9
-const TEXT_SEC: ColorF = ColorF::new(0.612, 0.651, 0.722, 1.0);     // #9CA6B8
-const TEXT_DIM: ColorF = ColorF::new(0.435, 0.475, 0.549, 1.0);
+const BG_MAIN: ColorF = ColorF::new(0.953, 0.957, 0.965, 1.0);      // #F3F4F6
+const BG_PANEL: ColorF = ColorF::new(1.0, 1.0, 1.0, 1.0);           // #FFFFFF
+const BG_ROW_HOVER: ColorF = ColorF::new(0.961, 0.969, 0.980, 1.0); // #F5F7FA
+const BG_ROW_SEL: ColorF = ColorF::new(0.910, 0.945, 0.996, 1.0);   // #E8F1FE
+const BORDER: ColorF = ColorF::new(0.820, 0.835, 0.859, 1.0);       // #D1D5DB
+const ACCENT: ColorF = ColorF::new(0.000, 0.404, 0.753, 1.0);       // #0067C0 (Win11 blue)
+const ACCENT_HOVER: ColorF = ColorF::new(0.067, 0.467, 0.820, 1.0);
+const GREEN: ColorF = ColorF::new(0.082, 0.502, 0.239, 1.0);        // #15803D
+const GREEN_BG: ColorF = ColorF::new(0.863, 0.988, 0.906, 1.0);     // #DCFCE7
+const DANGER: ColorF = ColorF::new(0.780, 0.149, 0.165, 1.0);       // #C7262A
+const DANGER_BG: ColorF = ColorF::new(0.996, 0.922, 0.922, 1.0);    // #FEEBEB
+const DANGER_HOVER: ColorF = ColorF::new(0.988, 0.855, 0.855, 1.0);
+const BTN_BG: ColorF = ColorF::new(1.0, 1.0, 1.0, 1.0);             // #FFFFFF
+const BTN_HOVER: ColorF = ColorF::new(0.945, 0.953, 0.965, 1.0);    // #F1F3F6
+const TEXT_PRI: ColorF = ColorF::new(0.098, 0.118, 0.149, 1.0);     // #191E26
+const TEXT_SEC: ColorF = ColorF::new(0.353, 0.392, 0.451, 1.0);     // #5A6473
+const TEXT_WHITE: ColorF = ColorF::new(1.0, 1.0, 1.0, 1.0);
 
 #[derive(Debug, Clone)]
 pub struct ManageSkinRow {
@@ -47,6 +48,7 @@ pub enum ManageAction {
     OpenFile,
     RefreshAll,
     ToggleSelected,
+    ToggleRow(usize),
     RefreshSelected,
     EditSelected,
     OpenSelectedFolder,
@@ -85,8 +87,8 @@ impl ManageUiState {
             hover_pt: (-1.0, -1.0),
             canvas: None,
             buttons: Vec::new(),
-            list_rect: RectF::xywh(20.0, 74.0, 405.0, 400.0),
-            row_h: 46.0,
+            list_rect: RectF::xywh(18.0, 70.0, 440.0, 400.0),
+            row_h: 50.0,
         }
     }
 
@@ -149,37 +151,37 @@ impl ManageUiState {
     }
 
     pub fn render(&mut self, width: i32, height: i32) -> Result<&Canvas, String> {
-        let w = width.max(400);
-        let h = height.max(320);
+        let w = width.max(460);
+        let h = height.max(340);
         if self.canvas.is_none() {
             self.canvas = Some(Canvas::new(w, h)?);
         }
         let wf = w as f32;
         let hf = h as f32;
 
-        let list_w = (wf * 0.52).clamp(260.0, 430.0);
-        let list_top = 74.0;
+        let list_w = (wf * 0.56).clamp(300.0, 470.0);
+        let list_top = 70.0;
         let footer_h = 52.0;
         let list_h = (hf - list_top - footer_h - 14.0).max(120.0);
-        self.list_rect = RectF::xywh(20.0, list_top, list_w, list_h);
+        self.list_rect = RectF::xywh(18.0, list_top, list_w, list_h);
         self.clamp_scroll();
 
-        let insp_x = 20.0 + list_w + 16.0;
-        let insp_w = (wf - insp_x - 20.0).max(200.0);
+        let insp_x = 18.0 + list_w + 14.0;
+        let insp_w = (wf - insp_x - 18.0).max(200.0);
         let insp_rect = RectF::xywh(insp_x, list_top, insp_w, list_h);
 
         self.buttons.clear();
         let (hx, hy) = self.hover_pt;
 
-        let open_btn = RectF::xywh(wf - 292.0, 18.0, 164.0, 36.0);
-        let ref_all_btn = RectF::xywh(wf - 118.0, 18.0, 98.0, 36.0);
+        let open_btn = RectF::xywh(wf - 284.0, 18.0, 160.0, 34.0);
+        let ref_all_btn = RectF::xywh(wf - 114.0, 18.0, 96.0, 34.0);
         self.buttons.push(ButtonHit { rect: open_btn, action: ManageAction::OpenFile });
         self.buttons.push(ButtonHit { rect: ref_all_btn, action: ManageAction::RefreshAll });
 
         let footer_y = hf - footer_h + 10.0;
-        let folder_btn = RectF::xywh(20.0, footer_y, 114.0, 32.0);
-        let settings_btn = RectF::xywh(144.0, footer_y, 112.0, 32.0);
-        let exit_btn = RectF::xywh(wf - 148.0, footer_y, 128.0, 32.0);
+        let folder_btn = RectF::xywh(18.0, footer_y, 112.0, 32.0);
+        let settings_btn = RectF::xywh(138.0, footer_y, 110.0, 32.0);
+        let exit_btn = RectF::xywh(wf - 144.0, footer_y, 126.0, 32.0);
         self.buttons.push(ButtonHit { rect: folder_btn, action: ManageAction::OpenSkinsFolder });
         self.buttons.push(ButtonHit { rect: settings_btn, action: ManageAction::EditSettings });
         self.buttons.push(ButtonHit { rect: exit_btn, action: ManageAction::ExitApp });
@@ -187,15 +189,15 @@ impl ManageUiState {
         let selected_row = self.rows.get(self.selected).cloned();
         let active_count = self.rows.iter().filter(|r| r.active).count();
 
-        let toggle_btn = RectF::xywh(insp_x + 18.0, list_top + 154.0, insp_w - 36.0, 38.0);
-        let half_w = (insp_w - 44.0) / 2.0;
-        let ref_sel_btn = RectF::xywh(insp_x + 18.0, list_top + 202.0, half_w, 32.0);
-        let edit_sel_btn = RectF::xywh(insp_x + 26.0 + half_w, list_top + 202.0, half_w, 32.0);
-        let open_sel_dir_btn = RectF::xywh(insp_x + 18.0, list_top + 242.0, insp_w - 36.0, 30.0);
+        let toggle_btn = RectF::xywh(insp_x + 16.0, list_top + 158.0, insp_w - 32.0, 34.0);
+        let half_w = (insp_w - 40.0) / 2.0;
+        let ref_sel_btn = RectF::xywh(insp_x + 16.0, list_top + 200.0, half_w, 30.0);
+        let edit_sel_btn = RectF::xywh(insp_x + 24.0 + half_w, list_top + 200.0, half_w, 30.0);
+        let open_sel_dir_btn = RectF::xywh(insp_x + 16.0, list_top + 238.0, insp_w - 32.0, 30.0);
 
-        let chk_drag = RectF::xywh(insp_x + 18.0, list_top + 292.0, insp_w - 36.0, 26.0);
-        let chk_click = RectF::xywh(insp_x + 18.0, list_top + 322.0, insp_w - 36.0, 26.0);
-        let chk_keep = RectF::xywh(insp_x + 18.0, list_top + 352.0, insp_w - 36.0, 26.0);
+        let chk_drag = RectF::xywh(insp_x + 16.0, list_top + 286.0, insp_w - 32.0, 26.0);
+        let chk_click = RectF::xywh(insp_x + 16.0, list_top + 316.0, insp_w - 32.0, 26.0);
+        let chk_keep = RectF::xywh(insp_x + 16.0, list_top + 346.0, insp_w - 32.0, 26.0);
 
         if selected_row.is_some() {
             self.buttons.push(ButtonHit { rect: toggle_btn, action: ManageAction::ToggleSelected });
@@ -207,24 +209,37 @@ impl ManageUiState {
             self.buttons.push(ButtonHit { rect: chk_keep, action: ManageAction::ToggleKeepOnScreen });
         }
 
+        // Pre-compute visible per-row Load/Unload button rects so hit_test matches clicks
+        let mut row_btns: Vec<(usize, RectF)> = Vec::new();
+        for i in 0..self.rows.len() {
+            let ry = self.list_rect.top + 6.0 + i as f32 * self.row_h - self.scroll as f32;
+            if ry + self.row_h < self.list_rect.top || ry > self.list_rect.bottom {
+                continue;
+            }
+            let rrect = RectF::xywh(self.list_rect.left + 6.0, ry, self.list_rect.width() - 12.0, self.row_h - 4.0);
+            let btn = RectF::xywh(rrect.right - 78.0, rrect.top + 9.0, 70.0, 28.0);
+            self.buttons.push(ButtonHit { rect: btn, action: ManageAction::ToggleRow(i) });
+            row_btns.push((i, btn));
+        }
+
         let canvas = self.canvas.as_mut().unwrap();
         canvas.resize(w, h)?;
         canvas.begin_draw();
         canvas.clear(BG_MAIN);
 
         // Header
-        let tf_title = make_tf(15.0, 600, StringAlign::LeftTop);
+        let tf_title = make_tf(14.5, 600, StringAlign::LeftTop);
         let tf_sub = make_tf(9.0, 400, StringAlign::LeftTop);
-        canvas.draw_text("Rustymeter", &tf_title, RectF::xywh(22.0, 14.0, 220.0, 26.0), TEXT_PRI);
+        canvas.draw_text("Rustymeter", &tf_title, RectF::xywh(20.0, 12.0, 220.0, 26.0), TEXT_PRI);
         let sub = format!("{} skins installed  •  {} active", self.rows.len(), active_count);
-        canvas.draw_text(&sub, &tf_sub, RectF::xywh(22.0, 41.0, 340.0, 18.0), TEXT_SEC);
+        canvas.draw_text(&sub, &tf_sub, RectF::xywh(20.0, 39.0, 340.0, 18.0), TEXT_SEC);
 
-        draw_button(canvas, open_btn, "+ Open .ini / .rmskin", ACCENT, ACCENT_HOVER, TEXT_PRI, contains(open_btn, hx, hy));
-        draw_button(canvas, ref_all_btn, "Refresh All", BTN_BG, BTN_HOVER, TEXT_PRI, contains(ref_all_btn, hx, hy));
+        draw_primary_button(canvas, open_btn, "+ Open .ini / .rmskin", ACCENT, ACCENT_HOVER, TEXT_WHITE, contains(open_btn, hx, hy));
+        draw_light_button(canvas, ref_all_btn, "Refresh All", TEXT_PRI, contains(ref_all_btn, hx, hy));
 
-        // Left list panel
-        canvas.fill_rounded_rect(self.list_rect, 10.0, 10.0, BG_PANEL);
-        canvas.draw_rounded_rect(self.list_rect, 10.0, 10.0, BORDER, 1.0);
+        // Left list panel (crisp white)
+        canvas.fill_rounded_rect(self.list_rect, 8.0, 8.0, BG_PANEL);
+        canvas.draw_rounded_rect(self.list_rect, 8.0, 8.0, BORDER, 1.0);
 
         canvas.push_clip(RectF::new(
             self.list_rect.left + 2.0,
@@ -237,69 +252,67 @@ impl ManageUiState {
         let tf_row_sub = make_tf(8.5, 400, StringAlign::LeftTop);
         let tf_badge = make_tf(8.0, 600, StringAlign::CenterCenter);
 
-        for (i, row) in self.rows.iter().enumerate() {
+        for (i, row_btn) in row_btns {
+            let row = &self.rows[i];
             let ry = self.list_rect.top + 6.0 + i as f32 * self.row_h - self.scroll as f32;
-            if ry + self.row_h < self.list_rect.top || ry > self.list_rect.bottom {
-                continue;
-            }
             let rrect = RectF::xywh(self.list_rect.left + 6.0, ry, self.list_rect.width() - 12.0, self.row_h - 4.0);
             let is_sel = i == self.selected;
             let is_hov = contains(rrect, hx, hy);
             if is_sel {
-                canvas.fill_rounded_rect(rrect, 7.0, 7.0, BG_ROW_SEL);
-                canvas.draw_rounded_rect(rrect, 7.0, 7.0, ACCENT, 1.0);
+                canvas.fill_rounded_rect(rrect, 6.0, 6.0, BG_ROW_SEL);
+                canvas.draw_rounded_rect(rrect, 6.0, 6.0, ACCENT, 1.0);
             } else if is_hov {
-                canvas.fill_rounded_rect(rrect, 7.0, 7.0, BG_ROW_HOVER);
+                canvas.fill_rounded_rect(rrect, 6.0, 6.0, BG_ROW_HOVER);
             }
 
             // Status dot
-            let dot_color = if row.active { GREEN } else { TEXT_DIM };
-            canvas.fill_ellipse(rrect.left + 16.0, rrect.top + rrect.height() / 2.0, 4.0, 4.0, dot_color);
+            let dot_color = if row.active { GREEN } else { BORDER };
+            canvas.fill_ellipse(rrect.left + 15.0, rrect.top + rrect.height() / 2.0, 4.0, 4.0, dot_color);
 
-            // Skin name + folder
             let title = row.ini_file.trim_end_matches(".ini").trim_end_matches(".INI");
             canvas.draw_text(
                 title,
                 &tf_row_title,
-                RectF::xywh(rrect.left + 30.0, rrect.top + 5.0, rrect.width() - 108.0, 18.0),
+                RectF::xywh(rrect.left + 28.0, rrect.top + 6.0, rrect.width() - 116.0, 18.0),
                 TEXT_PRI,
             );
             canvas.draw_text(
                 &row.config,
                 &tf_row_sub,
-                RectF::xywh(rrect.left + 30.0, rrect.top + 23.0, rrect.width() - 108.0, 16.0),
+                RectF::xywh(rrect.left + 28.0, rrect.top + 25.0, rrect.width() - 116.0, 16.0),
                 TEXT_SEC,
             );
 
+            // Per-skin Load / Unload button right on the row
+            let btn_hov = contains(row_btn, hx, hy);
             if row.active {
-                let pill = RectF::xywh(rrect.right - 66.0, rrect.top + 11.0, 56.0, 20.0);
-                canvas.fill_rounded_rect(pill, 10.0, 10.0, GREEN_BG);
-                canvas.draw_text("ACTIVE", &tf_badge, pill, GREEN);
+                draw_tinted_button(canvas, row_btn, "Unload", DANGER_BG, DANGER_HOVER, DANGER, DANGER, btn_hov);
+            } else {
+                draw_light_button(canvas, row_btn, "Load", ACCENT, btn_hov);
             }
         }
         canvas.pop_clip();
 
-        // Right inspector panel
-        canvas.fill_rounded_rect(insp_rect, 10.0, 10.0, BG_PANEL);
-        canvas.draw_rounded_rect(insp_rect, 10.0, 10.0, BORDER, 1.0);
+        // Right inspector panel (crisp white)
+        canvas.fill_rounded_rect(insp_rect, 8.0, 8.0, BG_PANEL);
+        canvas.draw_rounded_rect(insp_rect, 8.0, 8.0, BORDER, 1.0);
 
         if let Some(row) = &selected_row {
             let tf_h2 = make_tf(13.0, 600, StringAlign::LeftTop);
             let title = row.ini_file.trim_end_matches(".ini").trim_end_matches(".INI");
-            canvas.draw_text(title, &tf_h2, RectF::xywh(insp_x + 18.0, list_top + 16.0, insp_w - 36.0, 24.0), TEXT_PRI);
-            canvas.draw_text(&row.config, &tf_sub, RectF::xywh(insp_x + 18.0, list_top + 42.0, insp_w - 36.0, 18.0), TEXT_SEC);
+            canvas.draw_text(title, &tf_h2, RectF::xywh(insp_x + 16.0, list_top + 14.0, insp_w - 32.0, 24.0), TEXT_PRI);
+            canvas.draw_text(&row.config, &tf_sub, RectF::xywh(insp_x + 16.0, list_top + 40.0, insp_w - 32.0, 18.0), TEXT_SEC);
 
-            // Status pill
-            let status_pill = RectF::xywh(insp_x + 18.0, list_top + 68.0, 74.0, 22.0);
+            let status_pill = RectF::xywh(insp_x + 16.0, list_top + 66.0, 74.0, 22.0);
             if row.active {
                 canvas.fill_rounded_rect(status_pill, 11.0, 11.0, GREEN_BG);
                 canvas.draw_text("ACTIVE", &tf_badge, status_pill, GREEN);
             } else {
-                canvas.fill_rounded_rect(status_pill, 11.0, 11.0, BTN_BG);
+                canvas.fill_rounded_rect(status_pill, 11.0, 11.0, BG_MAIN);
+                canvas.draw_rounded_rect(status_pill, 11.0, 11.0, BORDER, 1.0);
                 canvas.draw_text("UNLOADED", &tf_badge, status_pill, TEXT_SEC);
             }
 
-            // Metadata
             let mut meta_lines = Vec::new();
             if !row.author.is_empty() {
                 meta_lines.push(format!("Author: {}", row.author));
@@ -311,7 +324,7 @@ impl ManageUiState {
                 meta_lines.push(format!("Position: {}, {}", row.pos_x, row.pos_y));
             }
             let meta_text = if meta_lines.is_empty() {
-                "Double-click any skin to load or unload.".into()
+                "Click Load on any skin to display it.".into()
             } else {
                 meta_lines.join("\n")
             };
@@ -320,22 +333,20 @@ impl ManageUiState {
             canvas.draw_text(
                 &meta_text,
                 &tf_meta,
-                RectF::xywh(insp_x + 18.0, list_top + 96.0, insp_w - 36.0, 52.0),
+                RectF::xywh(insp_x + 16.0, list_top + 96.0, insp_w - 32.0, 54.0),
                 TEXT_SEC,
             );
 
-            // Load / Unload primary button
             if row.active {
-                draw_button(canvas, toggle_btn, "Unload Skin", DANGER, DANGER_HOVER, TEXT_PRI, contains(toggle_btn, hx, hy));
+                draw_tinted_button(canvas, toggle_btn, "Unload Skin", DANGER_BG, DANGER_HOVER, DANGER, DANGER, contains(toggle_btn, hx, hy));
             } else {
-                draw_button(canvas, toggle_btn, "Load Skin", ACCENT, ACCENT_HOVER, TEXT_PRI, contains(toggle_btn, hx, hy));
+                draw_primary_button(canvas, toggle_btn, "Load Skin", ACCENT, ACCENT_HOVER, TEXT_WHITE, contains(toggle_btn, hx, hy));
             }
 
-            draw_button(canvas, ref_sel_btn, "Refresh", BTN_BG, BTN_HOVER, TEXT_PRI, contains(ref_sel_btn, hx, hy));
-            draw_button(canvas, edit_sel_btn, "Edit .ini", BTN_BG, BTN_HOVER, TEXT_PRI, contains(edit_sel_btn, hx, hy));
-            draw_button(canvas, open_sel_dir_btn, "Open Skin Folder", BTN_BG, BTN_HOVER, TEXT_SEC, contains(open_sel_dir_btn, hx, hy));
+            draw_light_button(canvas, ref_sel_btn, "Refresh", TEXT_PRI, contains(ref_sel_btn, hx, hy));
+            draw_light_button(canvas, edit_sel_btn, "Edit .ini", TEXT_PRI, contains(edit_sel_btn, hx, hy));
+            draw_light_button(canvas, open_sel_dir_btn, "Open Skin Folder", TEXT_SEC, contains(open_sel_dir_btn, hx, hy));
 
-            // Toggles
             draw_checkbox(canvas, chk_drag, "Draggable", row.draggable, contains(chk_drag, hx, hy));
             draw_checkbox(canvas, chk_click, "Click-through", row.click_through, contains(chk_click, hx, hy));
             draw_checkbox(canvas, chk_keep, "Keep on screen", row.keep_on_screen, contains(chk_keep, hx, hy));
@@ -345,10 +356,10 @@ impl ManageUiState {
         }
 
         // Footer bar
-        canvas.draw_line(20.0, hf - footer_h, wf - 20.0, hf - footer_h, BORDER, 1.0);
-        draw_button(canvas, folder_btn, "Skins Folder", BTN_BG, BTN_HOVER, TEXT_PRI, contains(folder_btn, hx, hy));
-        draw_button(canvas, settings_btn, "Edit Settings", BTN_BG, BTN_HOVER, TEXT_PRI, contains(settings_btn, hx, hy));
-        draw_button(canvas, exit_btn, "Exit Rustymeter", BTN_BG, DANGER, TEXT_PRI, contains(exit_btn, hx, hy));
+        canvas.draw_line(18.0, hf - footer_h, wf - 18.0, hf - footer_h, BORDER, 1.0);
+        draw_light_button(canvas, folder_btn, "Skins Folder", TEXT_PRI, contains(folder_btn, hx, hy));
+        draw_light_button(canvas, settings_btn, "Edit Settings", TEXT_PRI, contains(settings_btn, hx, hy));
+        draw_tinted_button(canvas, exit_btn, "Exit Rustymeter", BTN_BG, DANGER_BG, BORDER, DANGER, contains(exit_btn, hx, hy));
 
         canvas.end_draw()?;
         Ok(self.canvas.as_ref().unwrap())
@@ -378,7 +389,7 @@ fn contains(r: RectF, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
-fn draw_button(
+fn draw_primary_button(
     canvas: &mut Canvas,
     rect: RectF,
     label: &str,
@@ -387,8 +398,31 @@ fn draw_button(
     fg: ColorF,
     hovered: bool,
 ) {
-    canvas.fill_rounded_rect(rect, 7.0, 7.0, if hovered { hover_bg } else { bg });
+    canvas.fill_rounded_rect(rect, 6.0, 6.0, if hovered { hover_bg } else { bg });
     let tf = make_tf(9.5, 600, StringAlign::CenterCenter);
+    canvas.draw_text(label, &tf, rect, fg);
+}
+
+fn draw_light_button(canvas: &mut Canvas, rect: RectF, label: &str, fg: ColorF, hovered: bool) {
+    canvas.fill_rounded_rect(rect, 6.0, 6.0, if hovered { BTN_HOVER } else { BTN_BG });
+    canvas.draw_rounded_rect(rect, 6.0, 6.0, BORDER, 1.0);
+    let tf = make_tf(9.2, 600, StringAlign::CenterCenter);
+    canvas.draw_text(label, &tf, rect, fg);
+}
+
+fn draw_tinted_button(
+    canvas: &mut Canvas,
+    rect: RectF,
+    label: &str,
+    bg: ColorF,
+    hover_bg: ColorF,
+    border: ColorF,
+    fg: ColorF,
+    hovered: bool,
+) {
+    canvas.fill_rounded_rect(rect, 6.0, 6.0, if hovered { hover_bg } else { bg });
+    canvas.draw_rounded_rect(rect, 6.0, 6.0, border, 1.0);
+    let tf = make_tf(9.2, 600, StringAlign::CenterCenter);
     canvas.draw_text(label, &tf, rect, fg);
 }
 
@@ -399,10 +433,11 @@ fn draw_checkbox(canvas: &mut Canvas, rect: RectF, label: &str, checked: bool, h
     let box_r = RectF::xywh(rect.left + 4.0, rect.top + 5.0, 16.0, 16.0);
     if checked {
         canvas.fill_rounded_rect(box_r, 4.0, 4.0, ACCENT);
-        canvas.draw_line(box_r.left + 4.0, box_r.top + 8.5, box_r.left + 7.0, box_r.top + 11.5, TEXT_PRI, 1.8);
-        canvas.draw_line(box_r.left + 7.0, box_r.top + 11.5, box_r.left + 12.5, box_r.top + 5.0, TEXT_PRI, 1.8);
+        canvas.draw_line(box_r.left + 4.0, box_r.top + 8.5, box_r.left + 7.0, box_r.top + 11.5, TEXT_WHITE, 1.8);
+        canvas.draw_line(box_r.left + 7.0, box_r.top + 11.5, box_r.left + 12.5, box_r.top + 5.0, TEXT_WHITE, 1.8);
     } else {
-        canvas.draw_rounded_rect(box_r, 4.0, 4.0, TEXT_DIM, 1.2);
+        canvas.fill_rounded_rect(box_r, 4.0, 4.0, BG_PANEL);
+        canvas.draw_rounded_rect(box_r, 4.0, 4.0, BORDER, 1.2);
     }
     let tf = make_tf(9.5, 400, StringAlign::LeftCenter);
     canvas.draw_text(
@@ -455,6 +490,6 @@ mod tests {
         let canvas = ui.render(WIN_W, WIN_H).expect("Manage UI should render");
         assert_eq!(canvas.width(), WIN_W);
         let preview = std::env::temp_dir().join("rustymeter_manage_preview.bmp");
-        canvas.save_bmp(&preview, (24, 26, 32)).unwrap();
+        canvas.save_bmp(&preview, (243, 244, 246)).unwrap();
     }
 }
