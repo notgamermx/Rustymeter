@@ -19,7 +19,8 @@ use std::sync::OnceLock;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, EndPaint, GetStockObject, InvalidateRect, UpdateWindow, COLOR_WINDOW,
+    DEFAULT_GUI_FONT, HBRUSH, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -33,23 +34,31 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW, GetWindowRect,
-    LoadCursorW, LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
-    CREATESTRUCTW, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA, HTCAPTION, HWND_BOTTOM,
-    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, IDYES, MB_ICONERROR,
-    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    WM_APP, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetDlgItem, GetMessageW,
+    GetWindowRect, GetWindowTextW, LoadCursorW, LoadIconW, MessageBoxW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowTextW,
+    ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CW_USEDEFAULT,
+    GWLP_USERDATA, HMENU, HTCAPTION, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
+    IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
+    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_HIDE, SW_SHOW, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WINDOW_STYLE,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 pub const CONTROL_CLASS_NAME: &str = "DummyRainWClass";
 pub const CONTROL_WINDOW_NAME: &str = "Rainmeter control window";
 pub const SKIN_WINDOW_CLASS: &str = "RustymeterMeterWindow";
 pub const MANAGE_WINDOW_CLASS: &str = "RustymeterManageWindow";
+pub const WALLPAPER_DIALOG_CLASS: &str = "RustymeterWallpaperDialog";
+const IDC_WP_EDIT: isize = 4001;
+const IDC_WP_BROWSE: isize = 4002;
+const IDC_WP_SET: isize = 4003;
+const IDC_WP_STOP: isize = 4004;
+const IDC_WP_CANCEL: isize = 4005;
 const WM_TRAYICON: u32 = WM_APP + 50;
 const TIMER_UPDATE_ID: usize = 1;
 const IDM_OPEN_FILE: u32 = 1000;
@@ -480,6 +489,18 @@ fn register_window_classes(hinstance: windows::Win32::Foundation::HINSTANCE) {
             ..Default::default()
         };
         let _ = RegisterClassW(&wc_manage);
+
+        let wp_cls = to_wide(WALLPAPER_DIALOG_CLASS);
+        let wc_wp = WNDCLASSW {
+            lpfnWndProc: Some(wallpaper_dlg_proc),
+            hInstance: hinstance,
+            hCursor: cursor,
+            hIcon: icon,
+            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut c_void),
+            lpszClassName: PCWSTR(wp_cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc_wp);
     }
 }
 
@@ -1344,35 +1365,179 @@ fn remove_selected_manage_skin(owner: HWND) {
     }
 }
 
+fn pick_video_file_dialog(owner: HWND) -> Option<PathBuf> {
+    let mut file_buf = vec![0u16; 1024];
+    let filter: Vec<u16> = "Video Files (*.mp4;*.webm;*.mkv;*.mov)\0*.mp4;*.webm;*.mkv;*.mov\0All Files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title = to_wide("Select Video File for Live Wallpaper");
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    let ok = unsafe { GetOpenFileNameW(&mut ofn).as_bool() };
+    if !ok {
+        return None;
+    }
+    let len = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+    let s = String::from_utf16_lossy(&file_buf[..len]);
+    if s.is_empty() { None } else { Some(PathBuf::from(s)) }
+}
+
 fn prompt_live_wallpaper(owner: HWND) {
-    // Simple PowerShell InputBox dialog for pasting any YouTube URL (anime, car, etc.) or 'stop'
-    let script = r#"
-Add-Type -AssemblyName Microsoft.VisualBasic
-$v = [Microsoft.VisualBasic.Interaction]::InputBox(
-  "Paste a YouTube video link (anime, car, etc.) or local .mp4 path.`nType 'stop' to stop the live wallpaper.",
-  "Rustymeter — Live Wallpaper",
-  ""
-)
-Write-Output $v
-"#;
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-        .output();
-    let Ok(out) = out else { return; };
-    let input = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if input.is_empty() {
+    let hinst = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+    let cls = to_wide(WALLPAPER_DIALOG_CLASS);
+    let title = to_wide("Rustymeter — Live Wallpaper");
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            480,
+            175,
+            owner,
+            None,
+            hinst,
+            None,
+        )
+        .unwrap_or_default()
+    };
+    if hwnd.0.is_null() {
         return;
     }
-    if input.eq_ignore_ascii_case("stop") {
-        crate::wallpaper::stop_live_wallpaper();
-        return;
-    }
-    if let Err(e) = crate::wallpaper::start_youtube_wallpaper(&input) {
-        let text = to_wide(&e);
-        let cap = to_wide("Rustymeter — Live Wallpaper");
-        unsafe {
-            let _ = MessageBoxW(owner, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+
+    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+    let set_font = |h: HWND| unsafe {
+        let _ = SendMessageW(h, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+    };
+
+    unsafe {
+        if let Ok(lbl) = CreateWindowExW(
+            Default::default(),
+            PCWSTR(to_wide("STATIC").as_ptr()),
+            PCWSTR(to_wide("Paste a YouTube link (anime, car, etc.) or browse for a local video:").as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            16,
+            14,
+            434,
+            20,
+            hwnd,
+            None,
+            hinst,
+            None,
+        ) {
+            set_font(lbl);
         }
+
+        if let Ok(edit) = CreateWindowExW(
+            Default::default(),
+            PCWSTR(to_wide("EDIT").as_ptr()),
+            PCWSTR::null(),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | WINDOW_STYLE(0x0080),
+            16,
+            40,
+            344,
+            26,
+            hwnd,
+            HMENU(IDC_WP_EDIT as *mut c_void),
+            hinst,
+            None,
+        ) {
+            set_font(edit);
+        }
+
+        let buttons = [
+            (IDC_WP_BROWSE, "Browse...", 368, 39, 82, 28),
+            (IDC_WP_SET, "Set Wallpaper", 16, 86, 130, 32),
+            (IDC_WP_STOP, "Stop Wallpaper", 156, 86, 130, 32),
+            (IDC_WP_CANCEL, "Cancel", 360, 86, 90, 32),
+        ];
+        for (id, text, x, y, w, h) in buttons {
+            if let Ok(btn) = CreateWindowExW(
+                Default::default(),
+                PCWSTR(to_wide("BUTTON").as_ptr()),
+                PCWSTR(to_wide(text).as_ptr()),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                x,
+                y,
+                w,
+                h,
+                hwnd,
+                HMENU(id as *mut c_void),
+                hinst,
+                None,
+            ) {
+                set_font(btn);
+            }
+        }
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+unsafe extern "system" fn wallpaper_dlg_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as isize;
+            match id {
+                IDC_WP_BROWSE => {
+                    if let Some(p) = pick_video_file_dialog(hwnd) {
+                        if let Ok(edit) = GetDlgItem(hwnd, IDC_WP_EDIT as i32) {
+                            let w = to_wide(&p.to_string_lossy());
+                            let _ = SetWindowTextW(edit, PCWSTR(w.as_ptr()));
+                        }
+                    }
+                }
+                IDC_WP_SET => {
+                    if let Ok(edit) = GetDlgItem(hwnd, IDC_WP_EDIT as i32) {
+                        let mut buf = vec![0u16; 1024];
+                        let len = GetWindowTextW(edit, &mut buf) as usize;
+                        let input = String::from_utf16_lossy(&buf[..len]).trim().to_owned();
+                        if !input.is_empty() {
+                            match crate::wallpaper::start_youtube_wallpaper(&input) {
+                                Ok(()) => {
+                                    let _ = DestroyWindow(hwnd);
+                                }
+                                Err(e) => {
+                                    let text = to_wide(&e);
+                                    let cap = to_wide("Rustymeter — Live Wallpaper");
+                                    let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONERROR);
+                                }
+                            }
+                        }
+                    }
+                }
+                IDC_WP_STOP => {
+                    crate::wallpaper::stop_live_wallpaper();
+                    let _ = DestroyWindow(hwnd);
+                }
+                IDC_WP_CANCEL => {
+                    let _ = DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
