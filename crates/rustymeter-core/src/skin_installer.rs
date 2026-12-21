@@ -3,8 +3,13 @@
 use rustymeter_common::ini::{read_section_from_decoded, DecodedText, IniSection};
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use zip::ZipArchive;
+
+const MAX_INI_SIZE: u64 = 1024 * 1024; // 1 MiB
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_ENTRY_SIZE: u64 = 64 * 1024 * 1024; // 64 MiB
+const MAX_TOTAL_EXTRACTED_SIZE: u64 = 512 * 1024 * 1024; // 512 MiB
 
 #[derive(Debug, Clone)]
 pub struct RmSkinInfo {
@@ -44,11 +49,66 @@ pub fn inspect_rmskin(rmskin_path: impl AsRef<Path>) -> Result<RmSkinInfo, Strin
     let mut ini_file = zip
         .by_name("RMSKIN.ini")
         .map_err(|_| "Archive is missing RMSKIN.ini".to_owned())?;
+    if ini_file.size() > MAX_INI_SIZE {
+        return Err("RMSKIN.ini exceeds maximum allowed size".to_owned());
+    }
     let mut contents = String::new();
     ini_file
+        .take(MAX_INI_SIZE + 1)
         .read_to_string(&mut contents)
         .map_err(|e| format!("Failed to read RMSKIN.ini: {e}"))?;
+    if contents.len() as u64 > MAX_INI_SIZE {
+        return Err("RMSKIN.ini exceeds maximum allowed size".to_owned());
+    }
     Ok(RmSkinInfo::from_ini(&contents))
+}
+
+fn sanitize_relative_path(rel: &str) -> Result<PathBuf, String> {
+    if rel.is_empty() || rel.contains('\0') {
+        return Err("Invalid empty or NUL archive entry path".to_owned());
+    }
+    if rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(format!("Absolute path not allowed in archive: {rel}"));
+    }
+    let mut clean = PathBuf::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                if s.contains(':') {
+                    return Err(format!("Invalid drive or stream prefix in archive path: {rel}"));
+                }
+                clean.push(seg);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Path traversal not allowed in archive: {rel}"));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(format!("Invalid archive entry path: {rel}"));
+    }
+    Ok(clean)
+}
+
+fn resolve_safe_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let clean_rel = sanitize_relative_path(rel)?;
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let canon_root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let candidate = canon_root.join(&clean_rel);
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| format!("Invalid destination parent for {rel}"))?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let canon_parent = fs::canonicalize(parent).map_err(|e| e.to_string())?;
+    if !canon_parent.starts_with(&canon_root) {
+        return Err(format!("Archive entry escapes target directory: {rel}"));
+    }
+    let file_name = candidate
+        .file_name()
+        .ok_or_else(|| format!("Missing filename in archive entry: {rel}"))?;
+    Ok(canon_parent.join(file_name))
 }
 
 pub fn install_rmskin(
@@ -60,33 +120,59 @@ pub fn install_rmskin(
     let file = File::open(rmskin_path).map_err(|e| e.to_string())?;
     let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
 
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "Archive contains too many entries ({} > {MAX_ARCHIVE_ENTRIES})",
+            zip.len()
+        ));
+    }
+
     let skins_dir = skins_dir.as_ref();
     let settings_dir = settings_dir.as_ref();
     fs::create_dir_all(skins_dir).map_err(|e| e.to_string())?;
 
+    let mut total_written: u64 = 0;
+
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().replace('\\', "/");
         if name.is_empty() || entry.is_dir() {
             continue;
         }
+        if entry.is_symlink() {
+            return Err(format!("Symlinks are not allowed in .rmskin archives: {name}"));
+        }
+        if entry.size() > MAX_ENTRY_SIZE {
+            return Err(format!("Archive entry exceeds maximum size: {name}"));
+        }
+
         let target: Option<PathBuf> = if let Some(rel) = name.strip_prefix("Skins/") {
-            Some(skins_dir.join(rel))
+            Some(resolve_safe_target(skins_dir, rel)?)
         } else if let Some(rel) = name.strip_prefix("Layouts/") {
-            Some(settings_dir.join("Layouts").join(rel))
+            Some(resolve_safe_target(&settings_dir.join("Layouts"), rel)?)
         } else if let Some(rel) = name.strip_prefix("Plugins/") {
-            Some(settings_dir.join("Plugins").join(rel))
+            Some(resolve_safe_target(&settings_dir.join("Plugins"), rel)?)
         } else if let Some(rel) = name.strip_prefix("Addons/") {
-            Some(settings_dir.join("Addons").join(rel))
+            Some(resolve_safe_target(&settings_dir.join("Addons"), rel)?)
         } else {
             None
         };
+
         if let Some(dst) = target {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
             let mut out = File::create(&dst).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            let copied = std::io::copy(&mut entry.take(MAX_ENTRY_SIZE + 1), &mut out)
+                .map_err(|e| e.to_string())?;
+            if copied > MAX_ENTRY_SIZE {
+                let _ = fs::remove_file(&dst);
+                return Err(format!("Archive entry exceeded maximum uncompressed size: {name}"));
+            }
+            total_written = total_written
+                .checked_add(copied)
+                .ok_or_else(|| "Archive total extracted size overflow".to_owned())?;
+            if total_written > MAX_TOTAL_EXTRACTED_SIZE {
+                let _ = fs::remove_file(&dst);
+                return Err("Archive total extracted size exceeds maximum limit".to_owned());
+            }
         }
     }
     Ok(info)
@@ -119,5 +205,20 @@ pub fn run_skin_installer(args: &[String]) -> i32 {
             eprintln!("SkinInstaller error: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_traversal_paths() {
+        assert!(sanitize_relative_path("../../evil.txt").is_err());
+        assert!(sanitize_relative_path("foo/../../evil.txt").is_err());
+        assert!(sanitize_relative_path("/etc/passwd").is_err());
+        assert!(sanitize_relative_path("C:/Windows/System32/cmd.exe").is_err());
+        assert!(sanitize_relative_path("").is_err());
+        assert!(sanitize_relative_path("MySkin/Clock.ini").is_ok());
     }
 }

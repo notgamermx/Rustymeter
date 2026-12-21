@@ -22,7 +22,7 @@ Run your existing Rainmeter skins, build custom desktop widgets, display system 
 | Graphics | Direct2D, DirectWrite, WIC, GDI |
 | Scripting | Embedded Lua 5.1 |
 | Configuration | Rainmeter-compatible INI |
-| Plugin Interface | C ABI |
+| Plugin Interface | C ABI ([Plugin Compatibility](Docs/PluginCompatibility.md)) |
 | Package Format | `.rmskin` |
 | License | GNU General Public License v2 |
 | Repository | [notgamermx/Rustymeter](https://github.com/notgamermx/Rustymeter) |
@@ -41,7 +41,8 @@ Rustymeter is designed around compatibility with the existing Rainmeter skin eco
 - Rainmeter `!Bang` commands.
 - Embedded Lua 5.1 scripting through `mlua`.
 - `.rmskin` skin package installation.
-- C-ABI plugin exports through `rustymeter.dll`.
+- Live Desktop Wallpaper (`WorkerW`).
+- C-ABI plugin exports through `rustymeter.dll` (see [Docs/PluginCompatibility.md](Docs/PluginCompatibility.md)).
 
 ### Native Graphics Engine
 
@@ -247,6 +248,8 @@ Rustymeter is designed to operate locally.
 - No account registration or cloud service required for normal local operation.
 - Skin configurations are processed locally.
 - User-installed skins control their own external network behavior.
+- **`.rmskin` Installer:** Enforces strict ZIP path-traversal validation, symlink rejection, and archive extraction size/entry limits.
+- **`WebParser`:** Only `http://` and `https://` URLs are fetched by default. Local `file://` reads are disabled unless `AllowLocalFiles=1` is explicitly set in the measure, and are restricted to Rustymeter's permitted directories with a 4 MiB size cap.
 
 ### Network Access
 
