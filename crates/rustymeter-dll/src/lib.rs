@@ -50,7 +50,7 @@ pub unsafe extern "system" fn RmReadString(
     rm: *mut c_void,
     option: *const u16,
     def_value: *const u16,
-    _replace_measures: i32,
+    replace_measures: i32,
 ) -> *const u16 {
     let def = if def_value.is_null() {
         String::new()
@@ -61,7 +61,10 @@ pub unsafe extern "system" fn RmReadString(
         if !ctx.parser.is_null() && !option.is_null() {
             let opt = from_wide_ptr(option);
             let parser = &*ctx.parser;
-            let val = parser.read_string(&ctx.section_name, &opt, &def, false, None);
+            let mut val = parser.read_string(&ctx.section_name, &opt, &def, false, None);
+            if replace_measures != 0 {
+                val = parser.replace_variables(&val, Some(&ctx.section_name));
+            }
             return return_wide(&val);
         }
     }
@@ -74,7 +77,7 @@ pub unsafe extern "system" fn RmReadStringFromSection(
     section: *const u16,
     option: *const u16,
     def_value: *const u16,
-    _replace_measures: i32,
+    replace_measures: i32,
 ) -> *const u16 {
     let def = if def_value.is_null() {
         String::new()
@@ -87,7 +90,10 @@ pub unsafe extern "system" fn RmReadStringFromSection(
             let opt = from_wide_ptr(option);
             let parser = &*ctx.parser;
             let use_style = is_meter_section(parser, &sec);
-            let val = parser.read_string(&sec, &opt, &def, use_style, None);
+            let mut val = parser.read_string(&sec, &opt, &def, use_style, None);
+            if replace_measures != 0 {
+                val = parser.replace_variables(&val, Some(&sec));
+            }
             return return_wide(&val);
         }
     }
@@ -170,7 +176,8 @@ pub unsafe extern "system" fn RmGet(rm: *mut c_void, get_type: i32) -> *mut c_vo
             RMG_MEASURENAME => return return_wide(&ctx.section_name) as *mut c_void,
             RMG_SETTINGSFILE => return return_wide(&ctx.settings_file) as *mut c_void,
             RMG_SKINNAME => return return_wide(&ctx.skin_name) as *mut c_void,
-            RMG_SKIN | RMG_SKINWINDOWHANDLE => return std::ptr::null_mut(),
+            RMG_SKIN => return rm,
+            RMG_SKINWINDOWHANDLE => return std::ptr::null_mut(),
             RMG_APIVERSION => return 3usize as *mut c_void,
             _ => return std::ptr::null_mut(),
         }

@@ -3,7 +3,7 @@
 **Rustymeter** is a pure-Rust, Windows-native rewrite of [Rainmeter](https://rainmeter.net/), licensed under the GNU GPL v2 license.
 
 * **Repository:** [https://github.com/notgamermx/Rustymeter](https://github.com/notgamermx/Rustymeter)
-* **Compatibility:** Rainmeter `.ini` skins, `@Include`, `MeterStyle`, nested `#Variables#`, section variables, math formulas, `!Bang` commands, embedded Lua 5.1 scripting (`mlua`), `.rmskin` packages, and C-ABI plugin DLL exports (`rustymeter.dll`).
+* **Compatibility:** Rainmeter `.ini` skins, `@Include`, `MeterStyle`, nested `#Variables#`, section variables, math formulas, `!Bang` commands, embedded Lua 5.1 scripting (`mlua`), `.rmskin` packages, Live Desktop Wallpaper (`WorkerW`), and C-ABI plugin DLL exports (`rustymeter.dll` — see [Docs/PluginCompatibility.md](Docs/PluginCompatibility.md)).
 
 ## Workspace Architecture
 
@@ -42,6 +42,8 @@ cargo build --workspace --release
 .\target\release\Rustymeter.exe
 ```
 
-## Privacy
+## Security & Privacy
 
-Rustymeter transmits no data to other networked systems by default. Skins installed by the user may transmit data — for example, via `WebParser` — only as configured by that skin.
+* **`.rmskin` Installer:** Enforces strict ZIP path-traversal validation, symlink rejection, and archive extraction size/entry limits.
+* **`WebParser`:** Only `http://` and `https://` URLs are fetched by default. Local `file://` reads are disabled unless `AllowLocalFiles=1` is explicitly set in the measure, and are restricted to Rustymeter's permitted directories with a 4 MiB size cap.
+* **Network Privacy:** Rustymeter transmits no telemetry or data by default. Skins installed by the user may transmit data — for example, via `WebParser` — only as configured by that skin.
