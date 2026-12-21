@@ -341,6 +341,7 @@ pub fn create_measure(name: &str, raw_type: &str, parser: &ConfigParser) -> Box<
                 .trim_end_matches(".DLL")
                 .to_ascii_lowercase();
             match stem.as_str() {
+                "webparser" => Box::new(web_parser::WebParserMeasure::new(name)),
                 "sysinfo" | "sysinfoplugin" => Box::new(system_misc::SysInfoMeasure::new(name)),
                 "powerplugin" | "power" => Box::new(system_misc::PowerMeasure::new(name)),
                 "recyclemanager" => Box::new(system_misc::RecycleManagerMeasure::new(name)),

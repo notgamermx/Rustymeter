@@ -523,6 +523,7 @@ fn activate_skin_ini(app: &mut AppState, ini_path: &Path, config: &str, file: &s
     {
         let old = app.skins.remove(pos);
         unsafe {
+            let _ = ShowWindow(old.hwnd, SW_HIDE);
             let _ = DestroyWindow(old.hwnd);
         }
     }
@@ -804,6 +805,7 @@ fn show_tray_menu(hwnd: HWND) {
                         .position(|s| s.config.eq_ignore_ascii_case(cfg) && s.ini_file.eq_ignore_ascii_case(file))
                     {
                         let old = app.skins.remove(pos);
+                        let _ = ShowWindow(old.hwnd, SW_HIDE);
                         let _ = DestroyWindow(old.hwnd);
                         let _ = write_key_value(&app.ini_path, cfg, "Active", "0");
                     }
@@ -920,6 +922,13 @@ unsafe extern "system" fn control_wnd_proc(
         }
         WM_DESTROY => {
             crate::wallpaper::stop_live_wallpaper();
+            if let Some(app_m) = GLOBAL_APP.get() {
+                let mut app = app_m.lock();
+                for ls in app.skins.drain(..) {
+                    let _ = ShowWindow(ls.hwnd, SW_HIDE);
+                    let _ = DestroyWindow(ls.hwnd);
+                }
+            }
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -1067,6 +1076,31 @@ fn refresh_manage_list() {
                 });
             }
         }
+        // Also include any active skins not present in Skins\ (e.g. opened externally or folder deleted)
+        // so they can always be turned OFF from Manage Skins.
+        for ls in &app.skins {
+            let already = rows.iter().any(|r| {
+                r.config.eq_ignore_ascii_case(&ls.config)
+                    && r.ini_file.eq_ignore_ascii_case(&ls.ini_file)
+            });
+            if !already {
+                rows.push(ManageSkinRow {
+                    config: ls.config.clone(),
+                    ini_file: ls.ini_file.clone(),
+                    path: ls.skin.parser.file_path.clone(),
+                    active_idx: 1,
+                    active: true,
+                    author: ls.skin.metadata_author.clone(),
+                    version: String::new(),
+                    info: String::new(),
+                    draggable: ls.skin.draggable,
+                    click_through: ls.skin.click_through,
+                    keep_on_screen: ls.skin.keep_on_screen,
+                    pos_x: ls.skin.window_x,
+                    pos_y: ls.skin.window_y,
+                });
+            }
+        }
         app.manage_ui.set_rows(rows);
         app.manage_hwnd
     };
@@ -1089,6 +1123,7 @@ fn toggle_selected_manage_skin(owner: HWND) {
         }) {
             let old = app.skins.remove(pos);
             unsafe {
+                let _ = ShowWindow(old.hwnd, SW_HIDE);
                 let _ = DestroyWindow(old.hwnd);
             }
             let _ = write_key_value(&app.ini_path, &row.config, "Active", "0");
