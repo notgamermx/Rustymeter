@@ -135,3 +135,59 @@ fn rmskin_roundtrip() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn rmskin_utf16le_and_case_insensitive_paths() {
+    let tmp = std::env::temp_dir().join(format!("rustymeter_rmskin_utf16_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let pkg_path = tmp.join("utf16.rmskin");
+
+    {
+        let file = std::fs::File::create(&pkg_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("rmskin.ini", opts).unwrap();
+        let ini_text = "[rmskin]\r\nName=Utf16Skin\r\nAuthor=Tester\r\nVersion=2.0\r\n";
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for u in ini_text.encode_utf16() {
+            utf16_bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        zip.write_all(&utf16_bytes).unwrap();
+        zip.start_file("skins/Utf16Skin/Main.ini", opts).unwrap();
+        zip.write_all(b"[Rainmeter]\nUpdate=1000\n").unwrap();
+        zip.finish().unwrap();
+    }
+
+    let info = inspect_rmskin(&pkg_path).unwrap();
+    assert_eq!(info.name, "Utf16Skin");
+    assert_eq!(info.author, "Tester");
+
+    let skins_dir = tmp.join("Skins");
+    let settings_dir = tmp.join("Settings");
+    install_rmskin(&pkg_path, &skins_dir, &settings_dir).unwrap();
+    assert!(skins_dir.join("Utf16Skin/Main.ini").exists());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn plugin_path_routes_builtin_webparser() {
+    let tmp = std::env::temp_dir().join(format!("rustymeter_plugin_route_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let skin_dir = tmp.join("WebSkin");
+    std::fs::create_dir_all(&skin_dir).unwrap();
+    let ini_path = skin_dir.join("Test.ini");
+    std::fs::write(
+        &ini_path,
+        "[Rainmeter]\nUpdate=1000\n[mWeb]\nMeasure=Plugin\nPlugin=Plugins\\WebParser.dll\nURL=\n[mt]\nMeter=String\nText=ok\n",
+    )
+    .unwrap();
+    let builtins = BuiltinVars {
+        skins_path: tmp.clone(),
+        ..Default::default()
+    };
+    let skin = Skin::load_from_file(&ini_path, &tmp, &builtins).unwrap();
+    assert_eq!(skin.measure("mWeb").unwrap().base().measure_type, "WebParser");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

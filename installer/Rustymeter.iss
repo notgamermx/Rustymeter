@@ -1,11 +1,14 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.10"
+  #define MyAppVersion "0.2.0"
 #endif
 
 [Setup]
 AppId={{8D6B4F6A-2F2A-4D7F-9D6E-2E31E8E4A7C1}
 AppName=Rustymeter
 AppVersion={#MyAppVersion}
+AppMutex=Rustymeter_SingleInstance_Mutex
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll
 AppPublisher=notgamermx
 AppPublisherURL=https://github.com/notgamermx/Rustymeter
 AppSupportURL=https://github.com/notgamermx/Rustymeter/issues

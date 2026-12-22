@@ -336,11 +336,14 @@ pub fn create_measure(name: &str, raw_type: &str, parser: &ConfigParser) -> Box<
         "script" => Box::new(script::ScriptMeasure::new(name)),
         "plugin" => {
             let plugin_name = parser.read_string(name, "Plugin", "", false, None);
-            let stem = plugin_name
-                .trim_end_matches(".dll")
-                .trim_end_matches(".DLL")
+            let file_name = plugin_name
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(&plugin_name)
+                .trim()
                 .to_ascii_lowercase();
-            match stem.as_str() {
+            let stem = file_name.strip_suffix(".dll").unwrap_or(&file_name);
+            match stem {
                 "webparser" => Box::new(web_parser::WebParserMeasure::new(name)),
                 "sysinfo" | "sysinfoplugin" => Box::new(system_misc::SysInfoMeasure::new(name)),
                 "powerplugin" | "power" => Box::new(system_misc::PowerMeasure::new(name)),

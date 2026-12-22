@@ -23,12 +23,8 @@ pub struct RmSkinInfo {
 }
 
 impl RmSkinInfo {
-    pub fn from_ini(text: &str) -> Self {
-        let decoded = DecodedText {
-            text: text.to_owned(),
-            encoding: rustymeter_common::ini::Encoding::Utf8,
-            has_bom: false,
-        };
+    pub fn from_ini_bytes(bytes: &[u8]) -> Self {
+        let decoded = DecodedText::from_bytes(bytes);
         let mut sec = IniSection::default();
         read_section_from_decoded(&decoded, "rmskin", &mut sec);
         Self {
@@ -41,26 +37,41 @@ impl RmSkinInfo {
             minimum_rainmeter: sec.get_or("MinimumRainmeter", ""),
         }
     }
+
+    pub fn from_ini(text: &str) -> Self {
+        Self::from_ini_bytes(text.as_bytes())
+    }
 }
 
 pub fn inspect_rmskin(rmskin_path: impl AsRef<Path>) -> Result<RmSkinInfo, String> {
     let file = File::open(rmskin_path).map_err(|e| format!("Failed to open .rmskin: {e}"))?;
     let mut zip = ZipArchive::new(file).map_err(|e| format!("Invalid .rmskin archive: {e}"))?;
-    let mut ini_file = zip
-        .by_name("RMSKIN.ini")
-        .map_err(|_| "Archive is missing RMSKIN.ini".to_owned())?;
+    let mut ini_index = None;
+    for i in 0..zip.len() {
+        if let Ok(entry) = zip.by_index(i) {
+            let name = entry.name().replace('\\', "/");
+            if name.eq_ignore_ascii_case("RMSKIN.ini") {
+                ini_index = Some(i);
+                break;
+            }
+        }
+    }
+    let idx = ini_index.ok_or_else(|| "Archive is missing RMSKIN.ini".to_owned())?;
+    let ini_file = zip
+        .by_index(idx)
+        .map_err(|e| format!("Failed to open RMSKIN.ini: {e}"))?;
     if ini_file.size() > MAX_INI_SIZE {
         return Err("RMSKIN.ini exceeds maximum allowed size".to_owned());
     }
-    let mut contents = String::new();
+    let mut raw_bytes = Vec::new();
     ini_file
         .take(MAX_INI_SIZE + 1)
-        .read_to_string(&mut contents)
+        .read_to_end(&mut raw_bytes)
         .map_err(|e| format!("Failed to read RMSKIN.ini: {e}"))?;
-    if contents.len() as u64 > MAX_INI_SIZE {
+    if raw_bytes.len() as u64 > MAX_INI_SIZE {
         return Err("RMSKIN.ini exceeds maximum allowed size".to_owned());
     }
-    Ok(RmSkinInfo::from_ini(&contents))
+    Ok(RmSkinInfo::from_ini_bytes(&raw_bytes))
 }
 
 fn sanitize_relative_path(rel: &str) -> Result<PathBuf, String> {
@@ -146,13 +157,13 @@ pub fn install_rmskin(
             return Err(format!("Archive entry exceeds maximum size: {name}"));
         }
 
-        let target: Option<PathBuf> = if let Some(rel) = name.strip_prefix("Skins/") {
+        let target: Option<PathBuf> = if let Some(rel) = strip_prefix_ignore_ascii_case(&name, "Skins/") {
             Some(resolve_safe_target(skins_dir, rel)?)
-        } else if let Some(rel) = name.strip_prefix("Layouts/") {
+        } else if let Some(rel) = strip_prefix_ignore_ascii_case(&name, "Layouts/") {
             Some(resolve_safe_target(&settings_dir.join("Layouts"), rel)?)
-        } else if let Some(rel) = name.strip_prefix("Plugins/") {
+        } else if let Some(rel) = strip_prefix_ignore_ascii_case(&name, "Plugins/") {
             Some(resolve_safe_target(&settings_dir.join("Plugins"), rel)?)
-        } else if let Some(rel) = name.strip_prefix("Addons/") {
+        } else if let Some(rel) = strip_prefix_ignore_ascii_case(&name, "Addons/") {
             Some(resolve_safe_target(&settings_dir.join("Addons"), rel)?)
         } else {
             None
@@ -178,9 +189,17 @@ pub fn install_rmskin(
     Ok(info)
 }
 
+fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
 pub fn run_skin_installer(args: &[String]) -> i32 {
     if args.is_empty() {
-        println!("Rustymeter SkinInstaller v0.1.0");
+        println!("Rustymeter SkinInstaller v{}", env!("CARGO_PKG_VERSION"));
         println!("Usage: SkinInstaller.exe <package.rmskin> [--silent] [--skins-dir <path>]");
         return 0;
     }

@@ -1,6 +1,6 @@
 # Builds a portable Rustymeter app folder + zip (and setup.exe if Inno Setup is installed) in .\dist
 param(
-    [string]$Version = "0.1.10"
+    [string]$Version = "0.2.0"
 )
 $ErrorActionPreference = 'Stop'
 cargo build --workspace --release
@@ -22,8 +22,16 @@ Compress-Archive -Path $out -DestinationPath $zip
 Write-Host "App folder: $out"
 Write-Host "Zip:        $zip"
 
-$iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-if (Test-Path $iscc) {
+$isccCandidates = @(
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe"
+)
+$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $iscc = $cmd.Source }
+}
+if ($iscc) {
     & $iscc "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot 'installer\Rustymeter.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
     Write-Host "Installer:  $(Join-Path $PSScriptRoot "dist\Rustymeter-$Version-setup.exe")"

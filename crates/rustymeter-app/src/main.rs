@@ -16,12 +16,12 @@ fn main() {
         match first.as_str() {
             "--version" | "-V" => {
                 attach_parent_console();
-                println!("Rustymeter 0.1.2 (https://github.com/notgamermx/Rustymeter)");
+                println!("Rustymeter {} (https://github.com/notgamermx/Rustymeter)", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "--help" | "-h" => {
                 attach_parent_console();
-                println!("Rustymeter 0.1.2 — Pure-Rust Rainmeter-compatible desktop customization tool");
+                println!("Rustymeter {} — Pure-Rust Rainmeter-compatible desktop customization tool", env!("CARGO_PKG_VERSION"));
                 println!("Repository: https://github.com/notgamermx/Rustymeter");
                 println!();
                 println!("Usage:");

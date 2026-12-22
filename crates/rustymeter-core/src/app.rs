@@ -51,6 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub const CONTROL_CLASS_NAME: &str = "DummyRainWClass";
 pub const CONTROL_WINDOW_NAME: &str = "Rainmeter control window";
+pub const RUSTYMETER_INSTANCE_CLASS: &str = "RustymeterInstanceWClass";
+pub const RUSTYMETER_INSTANCE_TITLE: &str = "Rustymeter instance window";
 pub const SKIN_WINDOW_CLASS: &str = "RustymeterMeterWindow";
 pub const MANAGE_WINDOW_CLASS: &str = "RustymeterManageWindow";
 pub const WALLPAPER_DIALOG_CLASS: &str = "RustymeterWallpaperDialog";
@@ -105,8 +107,17 @@ pub fn find_existing_window() -> Option<HWND> {
     }
 }
 
+pub fn find_existing_rustymeter_window() -> Option<HWND> {
+    let cls = to_wide(RUSTYMETER_INSTANCE_CLASS);
+    let title = to_wide(RUSTYMETER_INSTANCE_TITLE);
+    unsafe {
+        let hwnd = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR(title.as_ptr())).ok()?;
+        if hwnd.0.is_null() { None } else { Some(hwnd) }
+    }
+}
+
 pub fn forward_bang_to_running_instance(command: &str) -> bool {
-    let Some(hwnd) = find_existing_window() else {
+    let Some(hwnd) = find_existing_rustymeter_window().or_else(find_existing_window) else {
         return false;
     };
     let wide = to_wide(command);
@@ -122,7 +133,7 @@ pub fn forward_bang_to_running_instance(command: &str) -> bool {
 }
 
 pub fn forward_file_to_running_instance(path: &Path) -> bool {
-    let Some(hwnd) = find_existing_window() else {
+    let Some(hwnd) = find_existing_rustymeter_window() else {
         return false;
     };
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -139,7 +150,7 @@ pub fn forward_file_to_running_instance(path: &Path) -> bool {
 }
 
 pub fn focus_running_instance() -> bool {
-    let Some(hwnd) = find_existing_window() else {
+    let Some(hwnd) = find_existing_rustymeter_window() else {
         return false;
     };
     let wide = to_wide("manage");
@@ -221,14 +232,35 @@ pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
     let registry = SkinRegistry::scan(&skins_dir);
 
     Logger::global().set_log_file(Some(settings_dir.join("Rustymeter.log")), true);
-    Logger::global().notice("Rustymeter", "Starting Rustymeter v0.1.0");
+    Logger::global().notice("Rustymeter", format!("Starting Rustymeter v{}", env!("CARGO_PKG_VERSION")));
 
     let hinstance = unsafe { GetModuleHandleW(None).unwrap_or_default() };
     register_window_classes(hinstance.into());
 
+    let inst_cls = to_wide(RUSTYMETER_INSTANCE_CLASS);
+    let inst_title = to_wide(RUSTYMETER_INSTANCE_TITLE);
+    let control_hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            PCWSTR(inst_cls.as_ptr()),
+            PCWSTR(inst_title.as_ptr()),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            HWND::default(),
+            None,
+            hinstance,
+            None,
+        )
+        .unwrap_or_default()
+    };
+
+    // Also create a Rainmeter-compatible DummyRainWClass window for external !Bang forwarding
     let cls = to_wide(CONTROL_CLASS_NAME);
     let title = to_wide(CONTROL_WINDOW_NAME);
-    let control_hwnd = unsafe {
+    let compat_hwnd = unsafe {
         CreateWindowExW(
             Default::default(),
             PCWSTR(cls.as_ptr()),
@@ -245,6 +277,7 @@ pub fn run_main_with_file(initial_file: Option<PathBuf>) -> i32 {
         )
         .unwrap_or_default()
     };
+    let _ = compat_hwnd;
 
     let _ = GLOBAL_APP.set(Mutex::new(AppState {
         settings_dir,
@@ -343,14 +376,26 @@ const DEFAULT_ACTIVE: [(&str, &str, &str); 2] = [
     ("Horizon\\Stats", "24R", "40"),
 ];
 
+/// Clamps a skin's top-left corner into the virtual desktop so it never loads invisibly off-screen.
+fn clamp_to_virtual_screen(x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
+    let vs = rustymeter_common::win_util::virtual_screen_rect();
+    if vs.width() <= 0 || vs.height() <= 0 {
+        return (x, y);
+    }
+    let max_x = (vs.right - w.min(vs.width())).max(vs.left);
+    let max_y = (vs.bottom - h.min(vs.height())).max(vs.top);
+    (x.clamp(vs.left, max_x), y.clamp(vs.top, max_y))
+}
+
 fn load_initial_skins() {
     let Some(app_mutex) = GLOBAL_APP.get() else { return; };
     let mut app = app_mutex.lock();
 
-    let has_active = app.registry.entries.iter().any(|e| {
-        read_value(&app.ini_path, &e.config, "Active", "0") != "0"
-    });
-    if !has_active {
+    // Only seed default active skins on first run (when Rustymeter.ini has no sections yet).
+    // If the user explicitly turned all skins OFF, respect that on subsequent launches.
+    let is_first_run = !app.ini_path.exists()
+        || rustymeter_common::ini::read_section_names(&app.ini_path).is_empty();
+    if is_first_run {
         for (cfg, x, y) in DEFAULT_ACTIVE {
             if app.registry.entries.iter().any(|e| e.config == cfg) {
                 let _ = write_key_value(&app.ini_path, cfg, "Active", "1");
@@ -384,8 +429,15 @@ fn load_initial_skins() {
         let (w, h) = skin.bounds();
         let sx = read_value(&app.ini_path, &e.config, "WindowX", "0");
         let sy = read_value(&app.ini_path, &e.config, "WindowY", "0");
-        skin.window_x = resolve_window_pos(&sx, work.left, work.width(), w);
-        skin.window_y = resolve_window_pos(&sy, work.top, work.height(), h);
+        let raw_x = resolve_window_pos(&sx, work.left, work.width(), w);
+        let raw_y = resolve_window_pos(&sy, work.top, work.height(), h);
+        let (cx, cy) = if skin.keep_on_screen {
+            clamp_to_virtual_screen(raw_x, raw_y, w, h)
+        } else {
+            (raw_x, raw_y)
+        };
+        skin.window_x = cx;
+        skin.window_y = cy;
         if let Ok(canvas) = Canvas::new(w, h) {
             let hwnd = create_skin_window(&skin);
             app.skins.push(LiveSkin {
@@ -455,6 +507,7 @@ fn load_app_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
 
 fn register_window_classes(hinstance: windows::Win32::Foundation::HINSTANCE) {
     let ctrl_cls = to_wide(CONTROL_CLASS_NAME);
+    let inst_cls = to_wide(RUSTYMETER_INSTANCE_CLASS);
     let skin_cls = to_wide(SKIN_WINDOW_CLASS);
     let manage_cls = to_wide(MANAGE_WINDOW_CLASS);
     let icon = load_app_icon();
@@ -469,6 +522,16 @@ fn register_window_classes(hinstance: windows::Win32::Foundation::HINSTANCE) {
             ..Default::default()
         };
         let _ = RegisterClassW(&wc_ctrl);
+
+        let wc_inst = WNDCLASSW {
+            lpfnWndProc: Some(control_wnd_proc),
+            hInstance: hinstance,
+            hCursor: cursor,
+            hIcon: icon,
+            lpszClassName: PCWSTR(inst_cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc_inst);
 
         let wc_skin = WNDCLASSW {
             lpfnWndProc: Some(skin_wnd_proc),
@@ -570,8 +633,15 @@ fn activate_skin_ini(app: &mut AppState, ini_path: &Path, config: &str, file: &s
         .unwrap_or_default();
     let sx = read_value(&app.ini_path, config, "WindowX", "100");
     let sy = read_value(&app.ini_path, config, "WindowY", "100");
-    skin.window_x = resolve_window_pos(&sx, work.left, work.width(), w);
-    skin.window_y = resolve_window_pos(&sy, work.top, work.height(), h);
+    let raw_x = resolve_window_pos(&sx, work.left, work.width(), w);
+    let raw_y = resolve_window_pos(&sy, work.top, work.height(), h);
+    let (cx, cy) = if skin.keep_on_screen {
+        clamp_to_virtual_screen(raw_x, raw_y, w, h)
+    } else {
+        (raw_x, raw_y)
+    };
+    skin.window_x = cx;
+    skin.window_y = cy;
 
     let mut canvas = Canvas::new(w, h)?;
     let hwnd = create_skin_window(&skin);
@@ -645,7 +715,25 @@ fn open_skin_file(app: &mut AppState, path: &Path) -> Result<(), String> {
             }
         } else if !info.load.is_empty() {
             let load_norm = info.load.replace('/', "\\");
-            let candidate = app.skins_dir.join(&load_norm);
+            let trimmed_load = load_norm
+                .trim_start_matches('\\')
+                .strip_prefix("Skins\\")
+                .or_else(|| load_norm.trim_start_matches('\\').strip_prefix("skins\\"))
+                .unwrap_or(load_norm.trim_start_matches('\\'));
+            let mut candidate = app.skins_dir.join(trimmed_load);
+            if candidate.is_dir() {
+                let cand_str = candidate.to_string_lossy();
+                if let Some(entry) = app
+                    .registry
+                    .entries
+                    .iter()
+                    .find(|e| e.folder_path.to_string_lossy().eq_ignore_ascii_case(&cand_str))
+                {
+                    if let Some(first_ini) = entry.ini_files.first() {
+                        candidate = entry.folder_path.join(first_ini);
+                    }
+                }
+            }
             if candidate.exists() && candidate.is_file() {
                 let rel_cfg = candidate
                     .strip_prefix(&app.skins_dir)
@@ -657,17 +745,36 @@ fn open_skin_file(app: &mut AppState, path: &Path) -> Result<(), String> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Skin.ini".into());
+                let active_idx = app
+                    .registry
+                    .entries
+                    .iter()
+                    .find(|e| e.config.eq_ignore_ascii_case(&rel_cfg))
+                    .and_then(|e| e.ini_files.iter().position(|f| f.eq_ignore_ascii_case(&file)))
+                    .map(|i| i + 1)
+                    .unwrap_or(1);
                 activate_skin_ini(app, &candidate, &rel_cfg, &file)?;
-                let _ = write_key_value(&app.ini_path, &rel_cfg, "Active", "1");
+                let _ = write_key_value(&app.ini_path, &rel_cfg, "Active", &active_idx.to_string());
                 loaded = true;
             }
         }
         if !loaded {
             let entries = app.registry.entries.clone();
-            if let Some(entry) = entries
+            let fallback = entries
                 .iter()
                 .find(|e| !before.contains(&e.config.to_ascii_lowercase()))
-            {
+                .or_else(|| {
+                    let pkg = info.name.trim().to_ascii_lowercase();
+                    if pkg.is_empty() {
+                        None
+                    } else {
+                        entries.iter().find(|e| {
+                            let cfg = e.config.to_ascii_lowercase();
+                            cfg == pkg || cfg.starts_with(&format!("{pkg}\\"))
+                        })
+                    }
+                });
+            if let Some(entry) = fallback {
                 if let Some(file) = entry.ini_files.first() {
                     let ini = entry.folder_path.join(file);
                     activate_skin_ini(app, &ini, &entry.config, file)?;
@@ -883,7 +990,10 @@ fn show_tray_menu(hwnd: HWND) {
                 show_manage_window();
             }
             IDM_ABOUT => {
-                let text = to_wide("Rustymeter v0.1.2\nPure-Rust desktop customization engine.\nhttps://github.com/notgamermx/Rustymeter");
+                let text = to_wide(&format!(
+                    "Rustymeter v{}\nPure-Rust desktop customization engine.\nhttps://github.com/notgamermx/Rustymeter",
+                    env!("CARGO_PKG_VERSION")
+                ));
                 let cap = to_wide("Rustymeter");
                 let _ = MessageBoxW(hwnd, PCWSTR(text.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONINFORMATION);
             }
