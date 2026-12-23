@@ -119,7 +119,27 @@ fn resolve_safe_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let file_name = candidate
         .file_name()
         .ok_or_else(|| format!("Missing filename in archive entry: {rel}"))?;
-    Ok(canon_parent.join(file_name))
+    let target = canon_parent.join(file_name);
+
+    // Reject existing symlink/reparse-point destinations before opening a file.
+    // Canonicalization also catches destinations resolving outside the extraction root.
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(format!("Symbolic-link destination is not allowed: {}", target.display()));
+            }
+            let canonical_target = fs::canonicalize(&target).map_err(|e| {
+                format!("Could not validate existing destination {}: {e}", target.display())
+            })?;
+            if !canonical_target.starts_with(&canon_root) {
+                return Err(format!("Archive entry resolves outside target directory: {rel}"));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not inspect destination {}: {error}", target.display())),
+    }
+
+    Ok(target)
 }
 
 pub fn install_rmskin(
@@ -190,8 +210,9 @@ pub fn install_rmskin(
 }
 
 fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
+    let head = s.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        s.get(prefix.len()..)
     } else {
         None
     }
@@ -239,5 +260,38 @@ mod tests {
         assert!(sanitize_relative_path("C:/Windows/System32/cmd.exe").is_err());
         assert!(sanitize_relative_path("").is_err());
         assert!(sanitize_relative_path("MySkin/Clock.ini").is_ok());
+    }
+
+    #[test]
+    fn prefix_check_is_safe_for_non_ascii_entry_names() {
+        assert_eq!(strip_prefix_ignore_ascii_case("ééé/Clock.ini", "Skins/"), None);
+        assert_eq!(strip_prefix_ignore_ascii_case("Skins/é/Clock.ini", "skins/"), Some("é/Clock.ini"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_existing_symlink_destination() {
+        use std::os::windows::fs::symlink_file;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("rustymeter_symlink_test_{unique}"));
+        let outside = std::env::temp_dir().join(format!("rustymeter_outside_test_{unique}.txt"));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&outside, "keep me").unwrap();
+
+        let link = root.join("payload.txt");
+        if symlink_file(&outside, &link).is_err() {
+            let _ = fs::remove_file(&outside);
+            let _ = fs::remove_dir_all(&root);
+            eprintln!("Skipping symlink test: creating Windows symlinks is not permitted");
+            return;
+        }
+
+        assert!(resolve_safe_target(&root, "payload.txt").is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me");
+        let _ = fs::remove_file(link);
+        let _ = fs::remove_file(outside);
+        let _ = fs::remove_dir_all(root);
     }
 }
