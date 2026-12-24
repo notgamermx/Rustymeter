@@ -608,6 +608,21 @@ impl Skin {
             .map(|(i, _)| i)
     }
 
+    /// Returns the action of the topmost visible meter at (x, y) that defines one.
+    pub fn mouse_action_at(
+        &self,
+        x: i32,
+        y: i32,
+        pick: fn(&crate::meters::MouseActions) -> &str,
+    ) -> Option<String> {
+        self.meters
+            .iter()
+            .rev()
+            .map(|m| m.base())
+            .find(|b| !b.hidden && b.hit_test(x, y) && !pick(&b.mouse).is_empty())
+            .map(|b| pick(&b.mouse).to_owned())
+    }
+
     pub fn meter(&self, name: &str) -> Option<&dyn Meter> {
         self.meters
             .iter()
