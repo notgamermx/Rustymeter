@@ -43,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SW_HIDE, SW_SHOW, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WINDOW_STYLE,
     WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_ERASEBKGND,
-    WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
@@ -1067,6 +1067,36 @@ unsafe extern "system" fn control_wnd_proc(
     }
 }
 
+type PickAction = fn(&crate::meters::MouseActions) -> &str;
+
+fn mouse_point(lparam: LPARAM) -> (i32, i32) {
+    let v = lparam.0 as u32;
+    ((v & 0xFFFF) as i16 as i32, (v >> 16) as i16 as i32)
+}
+
+fn has_mouse_action(hwnd: HWND, lparam: LPARAM, pick: PickAction) -> bool {
+    let (x, y) = mouse_point(lparam);
+    GLOBAL_APP.get().is_some_and(|m| {
+        m.lock()
+            .skins
+            .iter()
+            .any(|s| s.hwnd == hwnd && s.skin.mouse_action_at(x, y, pick).is_some())
+    })
+}
+
+/// Runs the clicked meter's action and redraws. Returns false if there was none.
+fn run_mouse_action(hwnd: HWND, lparam: LPARAM, pick: PickAction) -> bool {
+    let (x, y) = mouse_point(lparam);
+    let Some(app_m) = GLOBAL_APP.get() else { return false; };
+    let mut app = app_m.lock();
+    let Some(ls) = app.skins.iter_mut().find(|s| s.hwnd == hwnd) else { return false; };
+    let Some(action) = ls.skin.mouse_action_at(x, y, pick) else { return false; };
+    ls.skin.execute_command(&action);
+    let _ = ls.skin.render_to_canvas(&mut ls.canvas);
+    ls.canvas.present_layered(ls.hwnd, ls.skin.window_x, ls.skin.window_y, ls.skin.alpha);
+    true
+}
+
 unsafe extern "system" fn skin_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -1081,6 +1111,12 @@ unsafe extern "system" fn skin_wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            let down = run_mouse_action(hwnd, lparam, |m| &m.left_down);
+            // Dragging swallows the button-up message, so don't drag on clickable meters.
+            let clickable = has_mouse_action(hwnd, lparam, |m| &m.left_up);
+            if down || clickable {
+                return LRESULT(0);
+            }
             let draggable = GLOBAL_APP
                 .get()
                 .map(|m| {
@@ -1114,7 +1150,26 @@ unsafe extern "system" fn skin_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_LBUTTONUP => {
+            run_mouse_action(hwnd, lparam, |m| &m.left_up);
+            LRESULT(0)
+        }
+        WM_RBUTTONDOWN => {
+            run_mouse_action(hwnd, lparam, |m| &m.right_down);
+            LRESULT(0)
+        }
+        WM_MBUTTONDOWN => {
+            run_mouse_action(hwnd, lparam, |m| &m.middle_down);
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            run_mouse_action(hwnd, lparam, |m| &m.middle_up);
+            LRESULT(0)
+        }
         WM_RBUTTONUP => {
+            if run_mouse_action(hwnd, lparam, |m| &m.right_up) {
+                return LRESULT(0);
+            }
             if let Some(app_m) = GLOBAL_APP.get() {
                 let ctrl = app_m.lock().control_hwnd;
                 show_tray_menu(ctrl);

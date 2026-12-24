@@ -84,6 +84,11 @@ impl PluginMeasure {
             parser.make_path_absolute(&file),
             exe_dir().join("Plugins").join(&file),
             appdata_settings_dir().join("Plugins").join(&file),
+            // .rmskin packages place DLLs in an architecture subfolder.
+            appdata_settings_dir()
+                .join("Plugins")
+                .join(if cfg!(target_pointer_width = "64") { "64bit" } else { "32bit" })
+                .join(&file),
         ];
         for path in &candidates {
             if path.exists() {
